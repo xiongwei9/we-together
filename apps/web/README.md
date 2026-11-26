@@ -1,39 +1,22 @@
 # @we/web · Web 客户端
 
-真实玩家在浏览器里使用的 Web 版（不是模拟器）：一个页面只运行一个 app 实例，Canvas 占满屏幕，注册与微信入口相同的游戏。
+浏览器版游戏入口，单页运行一个 Canvas 应用实例，通过 WebSocket 中继联机。启动和构建命令见[根 README](../../README.md#快速开始)。
 
-浏览器无法使用局域网 UDP，因此 **只支持联网模式**：经 [apps/server](../server) 中继，房主创建房间后得到 6 位房间号，其他玩家点「输入房间号加入」。
+## 加入与恢复
 
-## 命令
+选择游戏后，房主点「创建房间」，分享大厅里的 6 位房间号。其他玩家点「输入房间号加入」，房间设置了密码时一并填写。浏览器在开房、加入或恢复时连接中继。
 
-```bash
-pnpm dev:server    # 另开一个终端：中继服务器 :8787
-pnpm dev:web       # 在仓库根目录运行，http://localhost:5174
-pnpm build:web     # 输出到 dist/web（静态文件）
-```
+昵称和普通玩家的恢复凭证保存在 `localStorage`（前缀 `we-together:`）。刷新后，只要房间和席位仍有效，玩家可从首页「恢复连接」。房主刷新会销毁原来的 Host；需要在同一台电脑上操作多个独立玩家时，使用 [PC 模拟器](../simulator/README.md)。
 
-在本目录下也可以直接用 `pnpm dev` / `pnpm build` / `pnpm preview`（preview 端口 4174）。
+## 浏览器适配
 
-## 结构
+手机上 Canvas 占满屏幕，宽屏上居中显示，最大宽度 480px、高度 960px。逻辑尺寸跟随 Canvas，安全区通过 CSS `env(safe-area-inset-*)` 获取。页面可见性接入共享暂停逻辑，房主对局中尝试使用 Screen Wake Lock 保持常亮。实现见 [main.ts](src/main.ts) 和 [style.css](src/style.css)。
 
-```text
-index.html       全屏页面：#app 容器、Canvas 与文本输入浮层；禁止缩放，viewport-fit=cover
-vite.config.ts   构建输出 ../../dist/web；dev / preview 把 /relay 代理到 localhost:8787
-src/main.ts      入口：createWebPlatform({ page: true }) + createRelayTransport + createGameInstance({ network: 'online' })
-src/style.css    页面样式与文本输入浮层样式
-```
+## 部署
 
-## 行为
+构建后的 `dist/web` 可作为静态站点发布。默认连接同源的 `/relay`，HTTPS 页面使用 `wss`。开发和 preview 时，[Vite](vite.config.ts)将该路径代理到本地 8787 端口，preview 默认端口为 4174。构建时也可用 `VITE_RELAY_URL` 指定中继地址。
 
-- **布局**：手机上占满屏幕；宽屏（PC）上居中显示为最宽 480px、最高 960px 的竖屏。逻辑尺寸跟随 Canvas 的显示尺寸（`createWebPlatform` 不传 `logicalSize`），安全区读取 CSS `env(safe-area-inset-*)`。
-- **中继地址**：默认与页面同源的 `/relay`（https 页面使用 `wss`）。开发和 preview 时由 Vite 代理到本地服务器；生产部署时由反向代理把 `/relay`（WebSocket）转发到 `apps/server`。可在构建时用 `VITE_RELAY_URL` 指定其他地址。
-- **存储**：昵称与断线恢复凭证保存在 `localStorage`（前缀 `we-together:`），刷新页面后可在 app 首页「恢复连接」回到原座位。同一浏览器的多个标签页共享这份存储，请每台设备只开一个标签页。
-- **页面生命周期**：`page: true` 时，切到后台或锁屏会触发 `onVisibility`（与微信 onHide / onShow 相同的暂停与隐私处理）；房主对局中通过 Screen Wake Lock API 保持屏幕常亮（浏览器不支持时忽略）。
-- 不传 `debug`：没有 Inspector、Host 完整状态与 Debug Port，也不依赖 `@we/testing`。
-
-## 部署示例
-
-把 `dist/web` 作为静态站点发布，并把 `/relay` 转发到中继服务器，例如 Nginx：
+同源部署可通过 Nginx 把 WebSocket 请求转发到[中继服务](../server/README.md)。
 
 ```nginx
 location /relay {

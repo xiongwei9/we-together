@@ -1,32 +1,11 @@
-# @we/framework · 轻量 Canvas UI 框架
+# @we/framework · Canvas 2D UI
 
-基于 Canvas 2D 的节点树、flex 布局、渲染和命中测试（设计 §6.2）。不实现 JSX、reconciler 或 Hooks，Web 和微信共用同一套 UI。
+基于平台端口实现 Canvas 节点树、布局、渲染和命中测试。Web 与微信共用此包。
 
-依赖：`@we/platform`（只用端口类型）。
+| 模块 | 职责 |
+| --- | --- |
+| [ui.ts](src/ui.ts) | `UINode`、主题与节点工厂，如 `row`、`column`、`text`、`button`、`list`、`modal` |
+| [layout.ts](src/layout.ts) | 固定尺寸和 flex 布局、对齐、叠放与安全区，支持文本测量缓存、自动换行和 `maxLines` |
+| [app.ts](src/app.ts) | `createUiApp(platform)`、Scene 切换、绘制、指针事件分发和 Toast |
 
-## API
-
-```ts
-import { createUiApp, column, row, text, button, card, list, modal, pressable, spacer, stack, theme } from '@we/framework';
-
-const ui = createUiApp(platform);
-```
-
-- `createUiApp(platform)`：创建 UI 应用，负责 Scene 切换、按需重绘、指针事件分发和 Toast。
-- `Scene`：生命周期 `enter` / `render` / `exit`，退出时释放全部监听。
-- 节点工厂：`row` / `column` / `stack` / `spacer` / `text` / `button` / `card` / `list` / `pressable` / `modal`，返回 `UINode`（`BoxNode | TextNode`）。
-- `theme`：共享的颜色和字号。
-
-## 实现要点
-
-- 布局（`src/layout.ts`）：padding、gap、固定尺寸、flex、对齐、分布、叠放、安全区；文本测量带缓存，支持自动换行和 `maxLines` 省略。
-- 渲染：使用逻辑坐标，按 DPR 缩放；只在需要时重绘，有倒计时或动画时才周期调度（场景里调用 `keepTicking()`）。
-- 命中测试：按可见层级逆序查找，`modal` 的遮罩会拦截底层点击；按钮有按下态反馈。
-
-## 文件
-
-```text
-src/ui.ts       节点类型、工厂函数、theme
-src/layout.ts   测量与 flex 布局
-src/app.ts      createUiApp：Scene、渲染循环、命中测试、Toast
-```
+场景通过 `enter`、`render`、`exit` 管理生命周期。默认按需重绘，倒计时和动画可请求持续刷新。命中测试从最上层开始，弹窗遮罩拦截对底层节点的点击。公共场景示例见 [game-app/scenes.ts](../game-app/src/scenes.ts)。

@@ -5,7 +5,7 @@ import { PROTOCOL_VERSION, parseHostEnvelope, type RoomAdvert } from './protocol
 import { endpointKey, type Endpoint } from './transport';
 
 /**
- * 局域网房间发现（设计 F11）：Client 周期性广播 DISCOVER，Host 单播回复 ROOM_INFO。
+ * 局域网房间发现（设计 §7.2）：Client 周期性广播 DISCOVER，Host 单播回复 ROOM_INFO。
  * 只有 Host 需要监听固定发现端口；回复地址取自数据报来源，而非消息自报。
  */
 
