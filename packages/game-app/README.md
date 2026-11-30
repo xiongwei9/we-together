@@ -23,6 +23,6 @@ await instance.start();
 
 ## 接入表现插件
 
-[contract.ts](src/contract.ts)定义 `GamePluginDefinition`，组合 `rules`、`presentation`、首页信息及可选 Bot。`GamePresentation.render(ctx)` 返回 Canvas 节点树，`ctx` 提供本玩家授权视图、房间、命令状态、计时，以及提交、重试、本地界面状态和重绘回调。
+[contract.ts](src/contract.ts)定义 `GamePluginDefinition`，组合 `rules`、`presentation`、首页信息及可选 Bot。`GamePresentation.render(ctx)` 返回 Canvas 节点树，`ctx` 提供本玩家授权视图、房间、命令状态、计时，以及提交、重试、本地界面状态和重绘回调。动画用 `ctx.track(key, value)` 取得值最近一次变化的时间和变化前的值，进入对局时已有的状态不算变化；有动画进行时调用 `ctx.animate()` 按帧重绘。
 
 [scenes.ts](src/scenes.ts)实现公共场景，[实例测试](../../tests/instance.e2e.test.ts)覆盖从 Canvas 操作到建房、加入和对局的流程。

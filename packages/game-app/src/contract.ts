@@ -21,8 +21,15 @@ export interface GameSceneContext<View = unknown> {
   safeArea: { top: number; bottom: number };
   /** 本地单调时钟（仅用于显示，例如本地倒计时） */
   now: number;
-  /** 本次渲染需要周期性重绘（本地倒计时、动画）；每次渲染需重新声明 */
+  /** 本次渲染需要周期性重绘（本地倒计时，约每 500ms）；每次渲染需重新声明 */
   keepTicking(): void;
+  /** 本次渲染有进行中的动画，按帧继续重绘（约 30fps）；每次渲染需重新声明 */
+  animate(): void;
+  /**
+   * 记录 key 对应的值（按 === 比较），返回最近一次变化的本地时间 `since` 和变化前的值 `previous`，用于播放变化动画。
+   * 进入对局后首次渲染时已存在的值视为旧状态（since 为 -Infinity），之后新出现或变化的值从当前时间起算。离开对局时清空。
+   */
+  track<T>(key: string, value: T): { since: number; previous: T | undefined };
 }
 
 export interface GamePresentation {

@@ -34,18 +34,28 @@ interface TextMetricsLike {
   width: number;
 }
 
+interface CanvasGradientLike {
+  addColorStop(offset: number, color: string): void;
+}
+
 /** CanvasRenderingContext2D 的最小子集 */
 export interface Canvas2D {
-  fillStyle: string;
+  fillStyle: string | CanvasGradientLike;
   strokeStyle: string;
   lineWidth: number;
   font: string;
   textAlign: 'left' | 'right' | 'center' | 'start' | 'end';
   textBaseline: 'top' | 'middle' | 'alphabetic' | 'bottom' | 'hanging' | 'ideographic';
   globalAlpha: number;
+  shadowColor: string;
+  shadowBlur: number;
+  shadowOffsetX: number;
+  shadowOffsetY: number;
   save(): void;
   restore(): void;
   setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  translate(x: number, y: number): void;
+  scale(x: number, y: number): void;
   clearRect(x: number, y: number, w: number, h: number): void;
   fillRect(x: number, y: number, w: number, h: number): void;
   beginPath(): void;
@@ -59,6 +69,7 @@ export interface Canvas2D {
   clip(): void;
   fillText(text: string, x: number, y: number): void;
   measureText(text: string): TextMetricsLike;
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradientLike;
 }
 
 export interface CanvasPort {

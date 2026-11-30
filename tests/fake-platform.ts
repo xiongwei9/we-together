@@ -24,9 +24,15 @@ function fakeContext(): Canvas2D {
     textAlign: 'left',
     textBaseline: 'top',
     globalAlpha: 1,
+    shadowColor: 'transparent',
+    shadowBlur: 0,
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
     save: noop,
     restore: noop,
     setTransform: noop,
+    translate: noop,
+    scale: noop,
     clearRect: noop,
     fillRect: noop,
     beginPath: noop,
@@ -45,6 +51,7 @@ function fakeContext(): Canvas2D {
       for (const ch of text) w += ch.charCodeAt(0) > 255 ? size : size * 0.55;
       return { width: w };
     },
+    createLinearGradient: () => ({ addColorStop: noop }),
   };
 }
 

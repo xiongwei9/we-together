@@ -14,16 +14,26 @@ interface BoxStyle {
   /** 主轴分布 */
   justify?: 'start' | 'center' | 'end' | 'space-between';
   bg?: string;
+  /** 线性渐变背景（覆盖 bg），颜色均匀分布；默认自上而下 */
+  gradient?: { colors: readonly string[]; dir?: 'down' | 'right' | 'diagonal' };
+  /** 背景投影；y 为 0 时形成外发光 */
+  shadow?: { color: string; blur: number; y?: number };
   radius?: number;
   borderColor?: string;
   borderWidth?: number;
   opacity?: number;
+  /** 绘制时的位移与缩放（以盒子中心为原点），作用于整个子树；不影响布局和命中区域，用于动画 */
+  offsetX?: number;
+  offsetY?: number;
+  scale?: number;
 }
 
 interface TextStyle {
   size?: number;
   color?: string;
   weight?: 'normal' | 'bold';
+  /** 文字发光颜色 */
+  glow?: string;
   align?: 'left' | 'center' | 'right';
   lineHeight?: number;
   maxLines?: number;

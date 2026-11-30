@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGameInstance, type GameInstance } from '@we/game-app';
+import { createGameInstance, type GameInstance, type GamePluginDefinition } from '@we/game-app';
 import { lostCitiesGame } from '@we/lost-cities';
 import { chooseBotAction, lostCitiesRules, type LostCitiesPlayerView, type LostCitiesState } from '@we/lost-cities/rules';
 import { createHeadlessWorld, createManualClock, createSeededRandom, createSeededRng, createVirtualNetwork, NETWORK_PRESETS, type HeadlessDevice, type HeadlessWorld } from '@we/testing';
@@ -118,13 +118,26 @@ describe('多游戏 app：app 首页选择失落的城市并通过 Canvas UI 对
         for (let i = 0; i < 60; i++) await Promise.resolve();
       }
     };
+    // 探针：记录表现层每次渲染时 ctx.track 对抽牌堆张数的追踪结果
+    const probes = new Map<string, { since: number; previous: number | undefined }[]>();
+    const probed = (id: string): GamePluginDefinition => ({
+      ...lostCitiesGame,
+      presentation: {
+        render(ctx) {
+          const list = probes.get(id) ?? [];
+          probes.set(id, list);
+          list.push(ctx.track('probe:deck', (ctx.view as LostCitiesPlayerView).deckCount));
+          return lostCitiesGame.presentation.render(ctx);
+        },
+      },
+    });
     const devices: Device[] = [1, 2].map((i) => {
       const platform = createFakePlatform({ clock, random: createSeededRandom(3100 + i) });
       const inst = createGameInstance({
         instanceId: `p${i}`,
         platform,
         transport: network.createTransport(`p${i}`),
-        games: [werewolfGame, lostCitiesGame],
+        games: [werewolfGame, probed(`p${i}`)],
         debug: true,
         defaultNickname: `玩家${i}`,
       });
@@ -211,6 +224,13 @@ describe('多游戏 app：app 首页选择失落的城市并通过 Canvas UI 对
     expect(view(current).me!.hand).toHaveLength(8);
     expect(view(other).pendingAction).toBe('play');
     expect(view(other).deckCount).toBe(43);
+    // ctx.track：进入对局时已有的值视为旧状态，之后的变化记录变化时间与变化前的值
+    for (const d of devices) {
+      const p = probes.get(d.inst.instanceId)!;
+      expect(p[0]).toEqual({ since: -Infinity, previous: undefined });
+      expect(p[p.length - 1]!.previous).toBe(44);
+      expect(p[p.length - 1]!.since).toBeGreaterThan(1000);
+    }
 
     // Bot 打完第 1 轮，停在结算页
     const rng = createSeededRng(17);

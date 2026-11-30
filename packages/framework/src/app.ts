@@ -17,6 +17,8 @@ export interface UiApp {
   toast(message: string, ms?: number): void;
   /** 倒计时等需要周期性重绘时开启 */
   setTicking(on: boolean): void;
+  /** 在 render 中调用：本帧有进行中的动画，约 30fps 继续重绘；每帧需重新声明 */
+  animate(): void;
   setVisible(visible: boolean): void;
   /** 测试 / 调试：最近一次布局结果中所有可点击节点 */
   pressables(): { label: string; x: number; y: number; w: number; h: number; disabled: boolean }[];
@@ -39,6 +41,17 @@ function roundRect(ctx: Canvas2D, x: number, y: number, w: number, h: number, r:
   ctx.arcTo(x, y, x + rr, y, rr);
   ctx.closePath();
 }
+
+function gradientOf(ctx: Canvas2D, l: LaidOut, g: NonNullable<BoxNode['style']['gradient']>): Canvas2D['fillStyle'] {
+  const dir = g.dir ?? 'down';
+  const grad = ctx.createLinearGradient(l.x, l.y, dir === 'down' ? l.x : l.x + l.w, dir === 'right' ? l.y : l.y + l.h);
+  const last = Math.max(1, g.colors.length - 1);
+  g.colors.forEach((c, i) => grad.addColorStop(i / last, c));
+  return grad;
+}
+
+/** 动画重绘间隔（约 30fps），兼顾流畅度与移动端耗电 */
+const ANIM_FRAME_MS = 33;
 
 const inside = (l: LaidOut, x: number, y: number): boolean => x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h;
 
@@ -76,6 +89,8 @@ export function createUiApp(platform: Platform): UiApp {
   let tree: LaidOut | null = null;
   let frameCancel: Unsubscribe | null = null;
   let tickCancel: Unsubscribe | null = null;
+  let animCancel: Unsubscribe | null = null;
+  let animRequested = false;
   let ticking = false;
   let visible = true;
   let disposed = false;
@@ -95,21 +110,43 @@ export function createUiApp(platform: Platform): UiApp {
       const lh = lineHeightOf(n);
       const size = n.style.size ?? 16;
       const ax = align === 'center' ? l.x + l.w / 2 : align === 'right' ? l.x + l.w : l.x;
+      if (n.style.glow) {
+        ctx.save();
+        ctx.shadowColor = n.style.glow;
+        ctx.shadowBlur = Math.max(6, size * 0.6);
+      }
       (l.lines ?? []).forEach((line, i) => ctx.fillText(line, ax, l.y + i * lh + (lh - size) / 2));
+      if (n.style.glow) ctx.restore();
       return;
     }
     const s = n.style;
     const alpha = s.opacity ?? 1;
-    if (alpha !== 1) {
-      ctx.save();
-      ctx.globalAlpha *= alpha;
+    const scale = s.scale ?? 1;
+    const transformed = scale !== 1 || !!s.offsetX || !!s.offsetY;
+    const saved = alpha !== 1 || transformed;
+    if (saved) ctx.save();
+    if (alpha !== 1) ctx.globalAlpha *= alpha;
+    if (transformed) {
+      const cx = l.x + l.w / 2;
+      const cy = l.y + l.h / 2;
+      ctx.translate(cx + (s.offsetX ?? 0), cy + (s.offsetY ?? 0));
+      ctx.scale(scale, scale);
+      ctx.translate(-cx, -cy);
     }
     const isPressed = pressed && pressed.inside && pressed.target === l;
-    const bg = isPressed && n.pressedBg ? n.pressedBg : s.bg;
-    if (bg) {
-      ctx.fillStyle = bg;
+    const fill = isPressed && n.pressedBg ? n.pressedBg : s.gradient ? gradientOf(ctx, l, s.gradient) : s.bg;
+    if (fill) {
+      if (s.shadow) {
+        ctx.save();
+        ctx.shadowColor = s.shadow.color;
+        ctx.shadowBlur = s.shadow.blur;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = s.shadow.y ?? 0;
+      }
+      ctx.fillStyle = fill;
       roundRect(ctx, l.x, l.y, l.w, l.h, s.radius ?? 0);
       ctx.fill();
+      if (s.shadow) ctx.restore();
     }
     if (s.borderColor && (s.borderWidth ?? 0) > 0) {
       ctx.strokeStyle = s.borderColor;
@@ -119,7 +156,7 @@ export function createUiApp(platform: Platform): UiApp {
       ctx.stroke();
     }
     l.children.forEach(paint);
-    if (alpha !== 1) ctx.restore();
+    if (saved) ctx.restore();
   };
 
   const toastLayer = (): BoxNode | null =>
@@ -147,6 +184,7 @@ export function createUiApp(platform: Platform): UiApp {
     ctx.globalAlpha = 1;
     ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, vp.width, vp.height);
+    animRequested = false;
     const root = scene.render();
     const t = toastLayer();
     const full: BoxNode = {
@@ -163,6 +201,12 @@ export function createUiApp(platform: Platform): UiApp {
       pressed = h?.kind === 'press' ? { ...prevPressed, target: h.target } : null;
     }
     paint(tree);
+    if (animRequested && !animCancel) {
+      animCancel = platform.clock.setTimeout(() => {
+        animCancel = null;
+        invalidate();
+      }, ANIM_FRAME_MS);
+    }
   };
 
   const invalidate = (): void => {
@@ -240,12 +284,17 @@ export function createUiApp(platform: Platform): UiApp {
         tickCancel = null;
       }
     },
+    animate() {
+      animRequested = true;
+    },
     setVisible(v) {
       visible = v;
       if (v) invalidate();
       else {
         frameCancel?.();
         frameCancel = null;
+        animCancel?.();
+        animCancel = null;
         pressed = null;
       }
     },
@@ -273,6 +322,7 @@ export function createUiApp(platform: Platform): UiApp {
       scene = null;
       frameCancel?.();
       tickCancel?.();
+      animCancel?.();
       toastTimers.forEach((c) => c());
       offs.forEach((off) => off());
     },

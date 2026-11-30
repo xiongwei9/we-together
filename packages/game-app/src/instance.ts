@@ -170,6 +170,13 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
   let local: Record<string, unknown> = {};
   let tickRequested = false;
   let localPhase = '';
+  /** 表现层变化追踪（ctx.track）：对局内保留，离开对局时清空；primed 之前出现的值视为旧状态 */
+  const tracks = new Map<string, { value: unknown; previous: unknown; since: number }>();
+  let tracksPrimed = false;
+  const resetTracks = (): void => {
+    tracks.clear();
+    tracksPrimed = false;
+  };
 
   const emptyClient: ClientState = {
     phase: 'idle',
@@ -538,6 +545,20 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
       keepTicking: () => {
         tickRequested = true;
       },
+      animate: () => ui?.animate(),
+      track: <T>(key: string, value: T) => {
+        const now = platform.clock.now();
+        const t = tracks.get(key);
+        if (!t) {
+          tracks.set(key, { value, previous: undefined, since: tracksPrimed ? now : -Infinity });
+        } else if (t.value !== value) {
+          t.previous = t.value;
+          t.value = value;
+          t.since = now;
+        }
+        const cur = tracks.get(key)!;
+        return { since: cur.since, previous: cur.previous as T | undefined };
+      },
     };
   };
 
@@ -550,18 +571,21 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
       if (c.phase === 'in-room' && c.room) {
         if (c.room.status === 'lobby') {
           ui?.setTicking(false);
+          resetTracks();
           return model.showRules ? renderRules(model, appActions, s) : renderLobby(model, appActions, s);
         }
         const ctx = gameContext();
         if (ctx) {
           tickRequested = false;
           const node = currentGame().presentation.render(ctx);
+          tracksPrimed = true;
           ui?.setTicking((ctx.remainingMs !== null && !ctx.paused) || tickRequested);
           return wrapGame(node, model, appActions, c.room);
         }
         return renderLobby(model, appActions, s);
       }
       ui?.setTicking(false);
+      resetTracks();
       if (model.route === 'manual') return renderManualJoin(model, appActions, s);
       if (model.route === 'join' || c.phase === 'joining') return renderJoin(model, appActions, s);
       if (model.route === 'apps') return renderAppHome(model, appActions, s);
