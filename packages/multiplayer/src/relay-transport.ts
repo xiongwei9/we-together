@@ -14,7 +14,7 @@ import type { Endpoint, Packet, Transport } from './transport';
 
 /** 平台注入的 WebSocket 连接（浏览器 WebSocket、wx.connectSocket 等），核心不依赖 DOM */
 export interface RelaySocket {
-  send(data: Uint8Array | string): void;
+  send(data: Uint8Array<ArrayBuffer> | string): void;
   close(): void;
 }
 
@@ -28,7 +28,7 @@ export type RelayConnect = (url: string, handlers: RelaySocketHandlers) => Relay
 
 const MAX_PEER_LENGTH = 32;
 
-function encodeRelayFrame(peer: string, payload: Uint8Array): Uint8Array {
+function encodeRelayFrame(peer: string, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(1 + peer.length + payload.length);
   out[0] = peer.length;
   for (let i = 0; i < peer.length; i++) out[1 + i] = peer.charCodeAt(i) & 0x7f;

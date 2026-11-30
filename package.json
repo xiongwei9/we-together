@@ -16,8 +16,8 @@
     "typecheck": "tsc -p tsconfig.core.json && tsc -p tsconfig.test.json && tsc -p apps/simulator/tsconfig.json && tsc -p apps/web/tsconfig.json && tsc -p apps/wechat/tsconfig.json && tsc -p apps/server/tsconfig.json"
   },
   "devDependencies": {
-    "typescript": "~5.9.3",
-    "vitest": "^3.2.7",
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2",
     "@we/platform": "workspace:*",
     "@we/framework": "workspace:*",
     "@we/multiplayer": "workspace:*",

@@ -349,7 +349,7 @@ export function createWebPlatform(options: WebPlatformOptions): Platform {
 export function connectBrowserWebSocket(
   url: string,
   handlers: { open(): void; message(data: Uint8Array | string): void; close(): void },
-): { send(data: Uint8Array | string): void; close(): void } {
+): { send(data: Uint8Array<ArrayBuffer> | string): void; close(): void } {
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   ws.addEventListener('open', () => handlers.open());
