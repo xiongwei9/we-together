@@ -1,4 +1,4 @@
-import { button, card, column, list, modal, pressable, row, spacer, stack, text, theme, type UINode } from '@we/framework';
+import { button, card, column, list, modal, pressable, row, scroll, spacer, stack, text, theme, type UINode } from '@we/framework';
 import { ERROR_TEXT, ROOM_CODE, type ClientState, type DiscoveredRoom, type RoomPlayer, type RoomView, type RuleOption, type SavedSession } from '@we/multiplayer';
 
 /** 公共场景：AppHome（主题 + 游戏选择）/ GameHome / Join / Lobby / Paused / Closed（设计 §12） */
@@ -59,8 +59,9 @@ export const errorText = (code: string | null | undefined): string => (code ? (E
 
 export const playerName = (p: RoomPlayer): string => `${p.seat}号 ${p.nickname}`;
 
-function screen(safeTop: number, safeBottom: number, children: (UINode | null | false)[]): UINode {
-  return column({ flex: 1, padding: [safeTop + 16, 20, safeBottom + 20, 20], gap: 14 }, children);
+/** 页面根容器：内容超出一屏时可上下滚动；key 区分页面，切换页面后从顶部开始 */
+function screen(key: string, safe: { top: number; bottom: number }, children: (UINode | null | false)[]): UINode {
+  return scroll(key, { flex: 1, padding: [safe.top + 16, 20, safe.bottom + 20, 20], gap: 14 }, children);
 }
 
 function header(title: string, subtitle?: string): UINode {
@@ -110,7 +111,7 @@ function savedCard(m: AppModel, a: AppActions, busy: boolean): UINode | null {
 /** app 首页：展示 app 主题与可玩的游戏，点选后进入该游戏的首页 */
 export function renderAppHome(m: AppModel, a: AppActions, safe: { top: number; bottom: number }): UINode {
   const busy = m.busy !== null;
-  return screen(safe.top, safe.bottom, [
+  return screen('apps', safe, [
     spacer(0.5),
     text('🎲', { size: 56, align: 'center' }),
     text(m.app.title, { size: 32, weight: 'bold', align: 'center', color: theme.primary }),
@@ -149,7 +150,7 @@ export function renderHome(m: AppModel, a: AppActions, safe: { top: number; bott
   const busy = m.busy !== null;
   const game = m.games.find((g) => g.id === m.selectedGame) ?? m.games[0]!;
   const online = m.network === 'online';
-  return screen(safe.top, safe.bottom, [
+  return screen('home', safe, [
     m.games.length > 1 ? row({}, [button('‹ 全部游戏', { onPress: busy ? undefined : a.openAppHome, variant: 'ghost', height: 36, size: 15 }), spacer(1)]) : null,
     spacer(0.4),
     text(game.icon, { size: 56, align: 'center' }),
@@ -190,7 +191,7 @@ function roomCard(r: DiscoveredRoom, a: AppActions, disabled: boolean): UINode {
 
 export function renderJoin(m: AppModel, a: AppActions, safe: { top: number; bottom: number }): UINode {
   const joining = m.client.phase === 'joining';
-  return screen(safe.top, safe.bottom, [
+  return screen('join', safe, [
     header('加入房间', `${m.games.find((g) => g.id === m.selectedGame)?.title ?? ''} · ${m.searching ? '正在搜索同一 Wi-Fi 下的房间…' : '已停止搜索'}`),
     nicknameField(m, a),
     m.rooms.length
@@ -212,7 +213,7 @@ export function renderManualJoin(m: AppModel, a: AppActions, safe: { top: number
   const joining = m.client.phase === 'joining';
   const online = m.network === 'online';
   const busy = joining || m.busy !== null;
-  return screen(safe.top, safe.bottom, [
+  return screen('manual', safe, [
     online ? header('输入房间号', '向房主索取 6 位房间号') : header('手动加入', '局域网搜索不到时，向房主索取地址'),
     nicknameField(m, a),
     online ? field('房间号', m.form.address, '6 位数字', a.editAddress) : field('房间地址', m.form.address, '例如 192.168.1.10:20000', a.editAddress),
@@ -279,7 +280,7 @@ export function renderLobby(m: AppModel, a: AppActions, safe: { top: number; bot
   }
   // 联网房间：房主的中继编号即房间号，所有人都显示以便转告
   const roomCode = c.hostAddress && ROOM_CODE.test(c.hostAddress) ? c.hostAddress : null;
-  return screen(safe.top, safe.bottom, [
+  return screen('lobby', safe, [
     header(room.gameTitle, `${roomCode ? `联网房间号 ${roomCode}` : `房间 ${room.roomId.slice(-6)}`} · ${room.players.length}/${room.capacity.max} 人`),
     linkBanner(c, a),
     m.hostInfo
@@ -338,7 +339,7 @@ export function renderRules(m: AppModel, a: AppActions, safe: { top: number; bot
     const i = r.choices.findIndex((c) => c.value === r.value);
     return r.choices[(i + 1) % r.choices.length]!.value;
   };
-  return screen(safe.top, safe.bottom, [
+  return screen('rules', safe, [
     header('房间规则', isHost ? '点击任一项切换；开局后规则锁定' : '由房主设置，开局后锁定'),
     linkBanner(m.client, a),
     list(room.rules, (r) =>
@@ -363,7 +364,7 @@ export function renderClosed(m: AppModel, a: AppActions, safe: { top: number; bo
     'host-closed': '房主解散了房间',
     'host-disposed': '房主设备已退出',
   };
-  return screen(safe.top, safe.bottom, [
+  return screen('closed', safe, [
     spacer(1),
     text('房间已关闭', { size: 26, weight: 'bold', align: 'center' }),
     text(reason[m.client.error ?? ''] ?? errorText(m.client.error), { align: 'center', color: theme.muted }),

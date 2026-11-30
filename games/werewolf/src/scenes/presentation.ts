@@ -1,4 +1,4 @@
-import { button, card, column, row, spacer, text, theme, type UINode } from '@we/framework';
+import { button, card, column, row, scroll, spacer, text, theme, type UINode } from '@we/framework';
 import type { GamePresentation, GameSceneContext } from '@we/game-app';
 import type { DeathCause, Phase, PublicEntry, Role, WerewolfAction, WerewolfPlayerView, Winner } from '../rules/types';
 
@@ -583,7 +583,7 @@ function eliminatedScreen(ctx: Ctx): UINode {
   const skip = skipSpeechButton(ctx);
   const d = v.history.find((e) => (e.kind === 'night' && e.deaths.includes(v.me!.playerId)) || (e.kind === 'vote' && e.exiled === v.me!.playerId));
   const how = !d ? '你已出局' : d.kind === 'night' ? `你在第 ${d.round} 夜出局` : `你在第 ${d.round} 天被放逐`;
-  return column({ flex: 1, padding: [ctx.safeArea.top + 12, 16, ctx.safeArea.bottom + 16, 16], gap: 12, bg: theme.bg }, [
+  return scroll('werewolf:out', { flex: 1, padding: [ctx.safeArea.top + 12, 16, ctx.safeArea.bottom + 16, 16], gap: 12, bg: theme.bg }, [
     column({ gap: 2 }, [text(`第 ${v.round} 轮 · ${PHASE_NAME[v.phase]}`, { size: 13, color: theme.muted }), text('公开战况', { size: 19, weight: 'bold' })]),
     card(
       [
@@ -609,7 +609,8 @@ export const werewolfPresentation: GamePresentation = {
     if (v.me && !v.me.alive && !v.result && !v.pendingAction && !v.hunter) return eliminatedScreen(ctx);
     const night = isNight(v.phase);
     const day = !night && v.phase !== 'reveal' && !v.result;
-    return column({ flex: 1, padding: [ctx.safeArea.top + 12, 16, ctx.safeArea.bottom + 16, 16], gap: 12, bg: night ? theme.night : theme.bg }, [
+    // 按阶段区分滚动位置：进入新阶段从顶部开始
+    return scroll(`werewolf:${v.round}:${v.phase}`, { flex: 1, padding: [ctx.safeArea.top + 12, 16, ctx.safeArea.bottom + 16, 16], gap: 12, bg: night ? theme.night : theme.bg }, [
       topBar(ctx),
       roleCard(ctx),
       phasePanel(ctx),

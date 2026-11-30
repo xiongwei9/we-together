@@ -53,6 +53,11 @@ export interface BoxNode {
   blockInput?: boolean;
   /** 弹窗：绝对定位覆盖整个父容器 */
   absolute?: boolean;
+  /**
+   * 纵向滚动容器（仅 column）：内容超出自身高度时可拖动 / 滚轮滚动，flex 子项与 spacer 收缩为内容高度。
+   * 值为滚动位置的标识：跨帧保持；某帧布局中不再出现时重置，再次出现从顶部开始。
+   */
+  scroll?: string;
 }
 
 export interface TextNode {
@@ -85,6 +90,11 @@ export const theme = {
 
 export function column(style: BoxStyle, children: readonly Child[]): BoxNode {
   return { kind: 'box', dir: 'column', style, children: compact(children) };
+}
+
+/** 纵向滚动容器：内容未超出时与 column 相同；key 标识滚动位置，不同页面应使用不同 key */
+export function scroll(key: string, style: BoxStyle, children: readonly Child[]): BoxNode {
+  return { kind: 'box', dir: 'column', style, children: compact(children), scroll: key };
 }
 
 export function row(style: BoxStyle, children: readonly Child[]): BoxNode {

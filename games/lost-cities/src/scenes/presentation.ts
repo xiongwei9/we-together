@@ -1,4 +1,4 @@
-import { button, column, easeOutBack, easeOutCubic, pressable, pulse, row, spacer, stack, text, type UINode } from '@we/framework';
+import { button, column, easeOutBack, easeOutCubic, pressable, pulse, row, scroll, spacer, stack, text, type UINode } from '@we/framework';
 import type { GamePresentation, GameSceneContext } from '@we/game-app';
 import { canAppend, scoreColumn } from '../rules/cards';
 import { COLORS, type Card, type Color, type LostCitiesAction, type LostCitiesPlayerView, type PlayerPublicView, type VisibleMove } from '../rules/types';
@@ -111,8 +111,9 @@ function moveText(ctx: Ctx, m: VisibleMove): string {
 
 // ---- 通用部件 -----------------------------------------------------------------
 
-function screen(ctx: Ctx, gap: number, children: readonly (UINode | null)[]): Box {
-  return column({ flex: 1, padding: [ctx.safeArea.top + 10, 12, ctx.safeArea.bottom + 12, 12], gap, gradient: { colors: BG_GRADIENT } }, children);
+/** 页面根容器：内容超出一屏时可上下滚动；key 区分页面 */
+function screen(ctx: Ctx, key: string, gap: number, children: readonly (UINode | null)[]): Box {
+  return scroll(`lost-cities:${key}`, { flex: 1, padding: [ctx.safeArea.top + 10, 12, ctx.safeArea.bottom + 12, 12], gap, gradient: { colors: BG_GRADIENT } }, children);
 }
 
 function panel(children: readonly (UINode | null)[], style: BoxStyle = {}): Box {
@@ -489,7 +490,7 @@ function boardScreen(ctx: Ctx): UINode {
   const bannerT = v.current === me.playerId && v.phase === 'play' ? ctx.fx.t(ctx.track('turn', `${v.round}:${v.current}`).since, 1400) : 1;
   return stack(
     [
-      screen(ctx, 8, [
+      screen(ctx, 'play', 8, [
         topBar(ctx, turnT),
         timerBar(ctx),
         panel([
@@ -592,7 +593,7 @@ function roundEndScreen(ctx: Ctx): UINode {
   const secs = ctx.remainingMs !== null ? Math.ceil(ctx.remainingMs / 1000) : null;
   const since = ctx.track('round-end', round.round).since;
   const titleT = ctx.fx.t(since, 600);
-  return screen(ctx, 10, [
+  return screen(ctx, 'round-end', 10, [
     column({ gap: 2, scale: 0.4 + 0.6 * easeOutBack(titleT), opacity: easeOutCubic(titleT) }, [
       text('🧭', { size: 30, align: 'center' }),
       text(`第 ${round.round} 轮结算`, { size: 24, weight: 'bold', align: 'center', color: GOLD, glow: GOLD_GLOW }),
@@ -620,7 +621,7 @@ function resultScreen(ctx: Ctx): UINode {
   const heroT = ctx.fx.t(since, 700);
   const iconT = ctx.fx.t(since, 800, 120);
   const titleT = ctx.fx.t(since, 600, 300);
-  return screen(ctx, 10, [
+  return screen(ctx, 'result', 10, [
     spacer(0.2),
     column(
       {

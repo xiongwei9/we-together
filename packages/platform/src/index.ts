@@ -87,6 +87,13 @@ export interface PointerInput {
   y: number;
 }
 
+export interface WheelInput {
+  x: number;
+  y: number;
+  /** 向下滚动为正 */
+  deltaY: number;
+}
+
 export interface TextInputOptions {
   title: string;
   initial?: string;
@@ -110,6 +117,8 @@ export interface Platform {
   createCanvas(): CanvasPort;
   requestFrame(fn: (time: number) => void): Unsubscribe;
   onPointer(fn: (event: PointerInput) => void): Unsubscribe;
+  /** 鼠标滚轮 / 触控板纵向滚动（逻辑坐标与逻辑像素）；无此输入的平台不触发 */
+  onWheel(fn: (event: WheelInput) => void): Unsubscribe;
   onResize(fn: (view: Viewport) => void): Unsubscribe;
   onVisibility(fn: (visible: boolean) => void): Unsubscribe;
   promptText(options: TextInputOptions): Promise<string | null>;

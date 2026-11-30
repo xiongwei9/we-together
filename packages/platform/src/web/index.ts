@@ -201,7 +201,7 @@ export function createWebPlatform(options: WebPlatformOptions): Platform {
   cleanups.push(() => observer.disconnect());
 
   /** 按 Canvas 自身的显示矩形映射回逻辑坐标（处理网格缩放） */
-  const toLogical = (e: PointerEvent): { x: number; y: number } => {
+  const toLogical = (e: MouseEvent): { x: number; y: number } => {
     const rect = canvas.getBoundingClientRect();
     const size = logicalSize();
     return {
@@ -260,6 +260,18 @@ export function createWebPlatform(options: WebPlatformOptions): Platform {
       handlers.forEach(([t, h]) => canvas.addEventListener(t, h as EventListener));
       return () => handlers.forEach(([t, h]) => canvas.removeEventListener(t, h as EventListener));
     },
+    onWheel(fn) {
+      const handler = (e: WheelEvent): void => {
+        const p = toLogical(e);
+        const cssHeight = canvas.getBoundingClientRect().height || logicalSize().height;
+        // deltaMode：0 像素，1 行，2 页；再按显示尺寸换算为逻辑像素（模拟器缩放）
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? cssHeight : 1;
+        fn({ x: p.x, y: p.y, deltaY: (e.deltaY * unit * logicalSize().height) / cssHeight });
+        e.preventDefault();
+      };
+      canvas.addEventListener('wheel', handler, { passive: false });
+      return () => canvas.removeEventListener('wheel', handler);
+    },
     onResize(fn) {
       resizeHandlers.add(fn);
       return () => resizeHandlers.delete(fn);
@@ -295,7 +307,21 @@ export function createWebPlatform(options: WebPlatformOptions): Platform {
         box.append(title, input, actions);
         wrap.append(box);
         overlayHost.append(wrap);
+        // 虚拟键盘弹出时（iOS 不缩小布局视口，Android 默认也只缩小可视视口），
+        // 浮层底部留出被键盘遮住的高度，让输入框始终位于键盘上方
+        const vv = window.visualViewport;
+        const fitKeyboard = (): void => {
+          const visibleBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+          const covered = Math.max(0, wrap.getBoundingClientRect().bottom - visibleBottom);
+          wrap.style.paddingBottom = `${covered}px`;
+        };
+        vv?.addEventListener('resize', fitKeyboard);
+        vv?.addEventListener('scroll', fitKeyboard);
         const finish = (value: string | null): void => {
+          vv?.removeEventListener('resize', fitKeyboard);
+          vv?.removeEventListener('scroll', fitKeyboard);
+          // iOS 收起键盘后可能残留页面滚动
+          if (options.page && (window.scrollX || window.scrollY)) window.scrollTo(0, 0);
           wrap.remove();
           if (activePrompt === handle) activePrompt = null;
           resolve(value);

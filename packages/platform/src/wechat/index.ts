@@ -133,6 +133,10 @@ export function createWechatPlatform(options: { audioClips?: Record<string, stri
         wx.offTouchCancel(cancel);
       };
     },
+    // 小游戏只有触摸输入
+    onWheel() {
+      return () => undefined;
+    },
     onResize() {
       return () => undefined;
     },

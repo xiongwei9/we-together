@@ -11,7 +11,15 @@ export interface LaidOut {
   h: number;
   children: LaidOut[];
   lines?: string[];
+  /**
+   * 滚动容器：children 前 flow 个为随内容滚动的子项（坐标已减去 offset），其余为绝对定位层。
+   * 内容超出（max > 0）时，滚动子项按 clipY / clipH 裁剪显示与命中（不含上下 padding）。
+   */
+  scroll?: { key: string; offset: number; max: number; flow: number; clipY: number; clipH: number };
 }
+
+/** 读取滚动容器的当前偏移（布局时按内容高度夹取到合法范围） */
+type ScrollOf = (key: string) => number;
 
 const FONT_FAMILY = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
 
@@ -136,13 +144,25 @@ function measure(m: Measurer, node: UINode, availW: number): Size {
   return { w: s.width ?? contentW + pl + pr, h };
 }
 
-export function layout(m: Measurer, node: UINode, x: number, y: number, w: number, h: number): LaidOut {
+export function layout(m: Measurer, node: UINode, x: number, y: number, w: number, h: number, scrollOf: ScrollOf = () => 0): LaidOut {
   if (node.kind === 'text') {
     const { lines } = m.wrap(node, w);
     return { node, x, y, w, h, children: [], lines };
   }
   const s = node.style;
   const [pt, pr, pb, pl] = insets(s.padding);
+  if (node.scroll !== undefined && node.dir === 'column') {
+    // 内容按自然高度布局（不少于容器高度），整体上移 offset；绝对定位层固定覆盖容器本身
+    const key = node.scroll;
+    const flowNode: UINode = { ...node, scroll: undefined, style: { ...s, height: undefined, minHeight: undefined }, children: node.children.filter((c) => !(c.kind === 'box' && c.absolute)) };
+    const contentH = Math.max(h, measure(m, flowNode, w).h);
+    const max = contentH - h;
+    const offset = Math.min(max, Math.max(0, scrollOf(key)));
+    const inner = layout(m, flowNode, x, y - offset, w, contentH, scrollOf);
+    const children = [...inner.children];
+    for (const c of node.children) if (c.kind === 'box' && c.absolute) children.push(layout(m, c, x, y, w, h, scrollOf));
+    return { node, x, y, w, h, children, scroll: { key, offset, max, flow: inner.children.length, clipY: y + pt, clipH: Math.max(0, h - pt - pb) } };
+  }
   const ix = x + pl;
   const iy = y + pt;
   const iw = Math.max(0, w - pl - pr);
@@ -154,8 +174,8 @@ export function layout(m: Measurer, node: UINode, x: number, y: number, w: numbe
 
   if (node.dir === 'overlay') {
     for (const c of node.children) {
-      if (c.kind === 'box' && c.absolute) out.children.push(layout(m, c, x, y, w, h));
-      else out.children.push(layout(m, c, ix, iy, iw, ih));
+      if (c.kind === 'box' && c.absolute) out.children.push(layout(m, c, x, y, w, h, scrollOf));
+      else out.children.push(layout(m, c, ix, iy, iw, ih, scrollOf));
     }
     return out;
   }
@@ -200,11 +220,11 @@ export function layout(m: Measurer, node: UINode, x: number, y: number, w: numbe
     const crossOffset = align === 'center' ? (crossSize - childCross) / 2 : align === 'end' ? crossSize - childCross : 0;
     out.children.push(
       isRow
-        ? layout(m, c, ix + cursor, iy + crossOffset, sz.main, childCross)
-        : layout(m, c, ix + crossOffset, iy + cursor, childCross, sz.main),
+        ? layout(m, c, ix + cursor, iy + crossOffset, sz.main, childCross, scrollOf)
+        : layout(m, c, ix + crossOffset, iy + cursor, childCross, sz.main, scrollOf),
     );
     cursor += sz.main + spacing;
   });
-  for (const c of node.children) if (c.kind === 'box' && c.absolute) out.children.push(layout(m, c, x, y, w, h));
+  for (const c of node.children) if (c.kind === 'box' && c.absolute) out.children.push(layout(m, c, x, y, w, h, scrollOf));
   return out;
 }

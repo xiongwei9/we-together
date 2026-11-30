@@ -1,8 +1,10 @@
-import { createMemoryStorage, type Canvas2D, type Clock, type Platform, type PointerInput, type RandomSource, type StoragePort } from '@we/platform';
+import { createMemoryStorage, type Canvas2D, type Clock, type Platform, type PointerInput, type RandomSource, type StoragePort, type WheelInput } from '@we/platform';
 
 /** 无 DOM 的测试平台：Canvas 绘制为空操作，文本宽度按字号估算，输入由测试注入 */
 export interface FakePlatform extends Platform {
   tap(x: number, y: number): void;
+  pointer(event: PointerInput): void;
+  wheel(event: WheelInput): void;
   prompts: string[];
   announcements: string[];
   visibility(v: boolean): void;
@@ -57,6 +59,7 @@ function fakeContext(): Canvas2D {
 
 export function createFakePlatform(options: { clock: Clock; random: RandomSource; storage?: StoragePort }): FakePlatform {
   const pointer = new Set<(e: PointerInput) => void>();
+  const wheels = new Set<(e: WheelInput) => void>();
   const vis = new Set<(v: boolean) => void>();
   const ctx = fakeContext();
   const canvas = { width: 390, height: 844, getContext2d: () => ctx };
@@ -69,6 +72,10 @@ export function createFakePlatform(options: { clock: Clock; random: RandomSource
     onPointer(fn) {
       pointer.add(fn);
       return () => pointer.delete(fn);
+    },
+    onWheel(fn) {
+      wheels.add(fn);
+      return () => wheels.delete(fn);
     },
     onResize: () => () => undefined,
     onVisibility(fn) {
@@ -93,6 +100,12 @@ export function createFakePlatform(options: { clock: Clock; random: RandomSource
       const id = ++pid;
       pointer.forEach((fn) => fn({ type: 'down', pointerId: id, x, y }));
       pointer.forEach((fn) => fn({ type: 'up', pointerId: id, x, y }));
+    },
+    pointer(e) {
+      pointer.forEach((fn) => fn(e));
+    },
+    wheel(e) {
+      wheels.forEach((fn) => fn(e));
     },
     prompts: [],
     announcements: [],

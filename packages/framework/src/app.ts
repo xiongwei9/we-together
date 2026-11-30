@@ -55,6 +55,18 @@ const ANIM_FRAME_MS = 33;
 
 const inside = (l: LaidOut, x: number, y: number): boolean => x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h;
 
+/** 滚动容器的第 i 个子项在 y 处是否被裁掉（内容超出时，滚出可视区的部分不可见也不可点） */
+const clipped = (l: LaidOut, i: number, y: number): boolean => {
+  const sc = l.scroll;
+  return !!sc && sc.max > 0 && i < sc.flow && (y < sc.clipY || y > sc.clipY + sc.clipH);
+};
+
+/** 拖动超过该距离（逻辑像素）才算滚动，并取消按下的按钮 */
+const DRAG_SLOP = 8;
+/** 惯性滚动：速度（px/ms）每毫秒的衰减系数与停止阈值 */
+const FLING_DECAY = 0.997;
+const FLING_MIN_SPEED = 0.02;
+
 type Hit = { kind: 'press'; target: LaidOut } | { kind: 'blocked' } | null;
 
 /** 按可见层级逆序命中；弹窗拦截底层点击 */
@@ -67,12 +79,29 @@ function hitTest(l: LaidOut, x: number, y: number): Hit {
     return null;
   }
   for (let i = l.children.length - 1; i >= 0; i--) {
+    if (clipped(l, i, y)) continue;
     const h = hitTest(l.children[i]!, x, y);
     if (h) return h;
   }
   if (!within) return null;
   if (box.onPress && !box.disabled) return { kind: 'press', target: l };
   if (box.blockInput) return { kind: 'blocked' };
+  return null;
+}
+
+/** 找到 (x, y) 处最内层可滚动（内容超出）的容器；被弹窗遮挡时返回 blocked */
+function scrollAt(l: LaidOut, x: number, y: number): LaidOut | 'blocked' | null {
+  if (l.node.kind !== 'box') return null;
+  const within = inside(l, x, y);
+  if (!within && !l.node.absolute) return null;
+  for (let i = l.children.length - 1; i >= 0; i--) {
+    if (clipped(l, i, y)) continue;
+    const h = scrollAt(l.children[i]!, x, y);
+    if (h) return h;
+  }
+  if (!within) return null;
+  if (l.scroll && l.scroll.max > 0) return l;
+  if (l.node.blockInput) return 'blocked';
   return null;
 }
 
@@ -98,6 +127,46 @@ export function createUiApp(platform: Platform): UiApp {
   const toasts: { id: number; message: string }[] = [];
   const toastTimers = new Set<Unsubscribe>();
   let toastSeq = 0;
+  /** 各滚动容器的偏移与最大偏移（取自最近一次布局；布局中不再出现的容器被移除） */
+  const scrolls = new Map<string, { offset: number; max: number }>();
+  let drag: { pointerId: number; key: string; startY: number; startOffset: number; lastY: number; lastT: number; velocity: number; active: boolean } | null = null;
+  let fling: { key: string; velocity: number; lastT: number } | null = null;
+
+  /** 设置滚动偏移（夹取到合法范围）；返回是否发生变化 */
+  const scrollTo = (key: string, offset: number): boolean => {
+    const sc = scrolls.get(key);
+    if (!sc) return false;
+    const next = Math.min(sc.max, Math.max(0, offset));
+    if (next === sc.offset) return false;
+    sc.offset = next;
+    invalidate();
+    return true;
+  };
+
+  /** 惯性滚动：在每帧绘制前推进；越界或速度衰减到阈值以下时停止 */
+  const advanceFling = (): void => {
+    if (!fling) return;
+    const now = platform.clock.now();
+    const dt = Math.min(64, now - fling.lastT);
+    fling.lastT = now;
+    fling.velocity *= FLING_DECAY ** dt;
+    const sc = scrolls.get(fling.key);
+    if (!sc || Math.abs(fling.velocity) < FLING_MIN_SPEED || !scrollTo(fling.key, sc.offset + fling.velocity * dt)) fling = null;
+  };
+
+  /** 布局后同步滚动容器：记录夹取后的偏移，移除已不在界面上的容器 */
+  const syncScrolls = (root: LaidOut): void => {
+    const seen = new Set<string>();
+    const walk = (l: LaidOut): void => {
+      if (l.scroll) {
+        seen.add(l.scroll.key);
+        scrolls.set(l.scroll.key, { offset: l.scroll.offset, max: l.scroll.max });
+      }
+      l.children.forEach(walk);
+    };
+    walk(root);
+    for (const key of scrolls.keys()) if (!seen.has(key)) scrolls.delete(key);
+  };
 
   const paint = (l: LaidOut): void => {
     const n = l.node;
@@ -155,7 +224,20 @@ export function createUiApp(platform: Platform): UiApp {
       roundRect(ctx, l.x + bw, l.y + bw, l.w - 2 * bw, l.h - 2 * bw, s.radius ?? 0);
       ctx.stroke();
     }
-    l.children.forEach(paint);
+    const sc = l.scroll;
+    if (sc && sc.max > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(l.x, sc.clipY, l.w, sc.clipH);
+      ctx.clip();
+      for (let i = 0; i < sc.flow; i++) {
+        const c = l.children[i]!;
+        // 完全滚出可视区的子项跳过绘制
+        if (c.y + c.h >= sc.clipY && c.y <= sc.clipY + sc.clipH) paint(c);
+      }
+      ctx.restore();
+      l.children.slice(sc.flow).forEach(paint);
+    } else l.children.forEach(paint);
     if (saved) ctx.restore();
   };
 
@@ -185,6 +267,7 @@ export function createUiApp(platform: Platform): UiApp {
     ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, vp.width, vp.height);
     animRequested = false;
+    advanceFling();
     const root = scene.render();
     const t = toastLayer();
     const full: BoxNode = {
@@ -194,13 +277,15 @@ export function createUiApp(platform: Platform): UiApp {
       children: t ? [root, t] : [root],
     };
     const prevPressed = pressed;
-    tree = layout(measurer, full, 0, 0, vp.width, vp.height);
+    tree = layout(measurer, full, 0, 0, vp.width, vp.height, (key) => scrolls.get(key)?.offset ?? 0);
+    syncScrolls(tree);
     if (prevPressed) {
       // 重绘后节点对象变化：按位置重新匹配按下的目标
       const h = hitTest(tree, prevPressed.target.x + 1, prevPressed.target.y + 1);
       pressed = h?.kind === 'press' ? { ...prevPressed, target: h.target } : null;
     }
     paint(tree);
+    if (fling) invalidate();
     if (animRequested && !animCancel) {
       animCancel = platform.clock.setTimeout(() => {
         animCancel = null;
@@ -221,10 +306,54 @@ export function createUiApp(platform: Platform): UiApp {
     tickCancel = platform.clock.setTimeout(tick, 500);
   };
 
+  /**
+   * 拖动滚动：按下时记录所在滚动容器，移动超过阈值后接管手势并取消按钮按下态。
+   * 返回 true 表示按下只用于停住惯性滚动，不再触发按钮。
+   */
+  const onDrag = (e: PointerInput): boolean => {
+    const now = platform.clock.now();
+    if (e.type === 'down') {
+      const stopped = fling !== null;
+      fling = null;
+      if (drag || !tree) return stopped;
+      const target = scrollAt(tree, e.x, e.y);
+      if (target && target !== 'blocked') {
+        const key = target.scroll!.key;
+        drag = { pointerId: e.pointerId, key, startY: e.y, startOffset: scrolls.get(key)?.offset ?? 0, lastY: e.y, lastT: now, velocity: 0, active: false };
+      }
+      return stopped;
+    }
+    if (!drag || drag.pointerId !== e.pointerId) return false;
+    if (e.type === 'move') {
+      if (!drag.active && Math.abs(e.y - drag.startY) > DRAG_SLOP) {
+        drag.active = true;
+        if (pressed?.pointerId === e.pointerId) {
+          pressed = null;
+          invalidate();
+        }
+      }
+      if (!drag.active) return false;
+      const dt = now - drag.lastT;
+      if (dt > 0) drag.velocity = 0.8 * ((drag.lastY - e.y) / dt) + 0.2 * drag.velocity;
+      drag.lastY = e.y;
+      drag.lastT = now;
+      scrollTo(drag.key, drag.startOffset - (e.y - drag.startY));
+      return false;
+    }
+    // 手指停住一段时间后再抬起，不产生惯性
+    if (e.type === 'up' && drag.active && now - drag.lastT < 80 && Math.abs(drag.velocity) >= FLING_MIN_SPEED) {
+      fling = { key: drag.key, velocity: drag.velocity, lastT: now };
+      invalidate();
+    }
+    drag = null;
+    return false;
+  };
+
   const onPointer = (e: PointerInput): void => {
     if (!tree || !visible) return;
+    const stoppedFling = onDrag(e);
     if (e.type === 'down') {
-      if (pressed) return;
+      if (pressed || stoppedFling) return;
       const h = hitTest(tree, e.x, e.y);
       if (h?.kind === 'press') {
         pressed = { pointerId: e.pointerId, target: h.target, inside: true };
@@ -250,7 +379,16 @@ export function createUiApp(platform: Platform): UiApp {
     }
   };
 
-  const offs: Unsubscribe[] = [platform.onPointer(onPointer), platform.onResize(() => invalidate())];
+  const onWheel = (e: { x: number; y: number; deltaY: number }): void => {
+    if (!tree || !visible) return;
+    const target = scrollAt(tree, e.x, e.y);
+    if (!target || target === 'blocked') return;
+    fling = null;
+    const key = target.scroll!.key;
+    scrollTo(key, (scrolls.get(key)?.offset ?? 0) + e.deltaY);
+  };
+
+  const offs: Unsubscribe[] = [platform.onPointer(onPointer), platform.onWheel(onWheel), platform.onResize(() => invalidate())];
 
   return {
     setScene(next) {
@@ -258,6 +396,8 @@ export function createUiApp(platform: Platform): UiApp {
       scene?.exit?.();
       scene = next;
       pressed = null;
+      drag = null;
+      fling = null;
       scene.enter?.();
       invalidate();
     },
@@ -296,6 +436,8 @@ export function createUiApp(platform: Platform): UiApp {
         animCancel?.();
         animCancel = null;
         pressed = null;
+        drag = null;
+        fling = null;
       }
     },
     pressables() {
