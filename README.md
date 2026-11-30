@@ -13,7 +13,7 @@ pnpm install
 | 入口 | 根目录命令 | 使用方式 |
 | --- | --- | --- |
 | [PC 模拟器](apps/simulator/README.md) | `pnpm dev:simulator` | 打开 `http://localhost:5173`，在同一页操作多个玩家。默认使用虚拟局域网，选「联网」时需启动中继。 |
-| [Web 客户端](apps/web/README.md) | `pnpm dev:server` 和 `pnpm dev:web` | 分别在两个终端运行，打开 `http://localhost:5174`。房主分享 6 位房间号，其他玩家凭房间号加入。 |
+| [Web 客户端](apps/web/README.md) | `pnpm dev:server` 和 `pnpm dev:web` | 分别在两个终端运行，打开 `http://localhost:5174`，局域网内其他设备访问 `http://<本机 IP>:5174`。房主分享 6 位房间号，其他玩家凭房间号加入。 |
 | [微信小游戏](apps/wechat/README.md) | `pnpm build:wechat` | 将 `dist/wechat` 导入微信开发者工具。同一 Wi-Fi 下通过局域网房间列表加入。 |
 | [联网中继](apps/server/README.md) | `pnpm dev:server` | 为 Web 客户端和模拟器联网模式提供 WebSocket 中继，默认端口为 8787。 |
 
