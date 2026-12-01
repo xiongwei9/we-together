@@ -1,5 +1,5 @@
-import { createUiApp, type Scene, type UiApp } from '@we/framework';
-import type { Platform, Unsubscribe } from '@we/platform';
+import { createUiApp, type Scene, type UiApp, type UINode } from '@we/framework';
+import type { Platform, TextInputOptions, Unsubscribe } from '@we/platform';
 import {
   createDeviceNet,
   createHostAuthority,
@@ -35,6 +35,7 @@ import {
   renderLobby,
   renderManualJoin,
   renderRules,
+  withInputHint,
   wrapGame,
   type AppActions,
   type AppModel,
@@ -210,6 +211,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     saved: null,
     client: emptyClient,
     hostInfo: null,
+    inputting: null,
   };
 
   const notify = (): void => {
@@ -224,6 +226,19 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
 
   // ---- 操作 ---------------------------------------------------------------
 
+  /** 文本输入：等待期间在画面顶部显示正在输入的内容（微信原生键盘只有输入栏，不显示标题与提示） */
+  let inputSeq = 0;
+  const askText = async (opts: TextInputOptions): Promise<string | null> => {
+    const seq = ++inputSeq;
+    patch({ inputting: { title: opts.title, hint: opts.placeholder ?? null } });
+    try {
+      return await platform.promptText(opts);
+    } finally {
+      // 新的输入会取消旧的：只由最后一次输入清除提示
+      if (seq === inputSeq) patch({ inputting: null });
+    }
+  };
+
   const ensureNickname = async (): Promise<string | null> => {
     if (model.nickname) return model.nickname;
     await editNickname();
@@ -231,7 +246,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
   };
 
   const editNickname = async (): Promise<void> => {
-    const value = await platform.promptText({ title: '设置昵称', initial: model.nickname, maxLength: 12, placeholder: '最多 12 个字' });
+    const value = await askText({ title: '设置昵称', initial: model.nickname, maxLength: 12, placeholder: '最多 12 个字' });
     if (value === null) return;
     setNickname(value.trim().slice(0, 12));
   };
@@ -258,7 +273,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     let password = opts.password;
     if (password === undefined) {
       const placeholder = online ? '不填则任何知道房间号的玩家都可加入' : '不填则任何同一 Wi-Fi 的玩家都可加入';
-      const input = await platform.promptText({ title: '房间密码（可选，留空则不设密码）', maxLength: MAX_PASSWORD, placeholder });
+      const input = await askText({ title: '房间密码（可选，留空则不设密码）', maxLength: MAX_PASSWORD, placeholder });
       if (input === null) return false;
       password = input;
     }
@@ -357,7 +372,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     }
     let password = opts.password ?? '';
     if (room.hasPassword && opts.password === undefined) {
-      const input = await platform.promptText({ title: `输入「${room.hostName} 的房间」密码`, maxLength: MAX_PASSWORD });
+      const input = await askText({ title: `输入「${room.hostName} 的房间」密码`, maxLength: MAX_PASSWORD });
       if (input === null) return false;
       password = input;
     }
@@ -443,7 +458,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
   };
 
   const prompt = async (title: string, initial: string, numeric: boolean, maxLength: number): Promise<string | null> =>
-    platform.promptText({ title, initial, numeric, maxLength });
+    askText({ title, initial, numeric, maxLength });
 
   const appActions: AppActions = {
     selectGame,
@@ -562,35 +577,37 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     };
   };
 
+  const renderRoute = (): UINode => {
+    const c = model.client;
+    const s = safe();
+    if (c.phase === 'closed') return renderClosed(model, appActions, s);
+    if (c.phase === 'in-room' && c.room) {
+      if (c.room.status === 'lobby') {
+        ui?.setTicking(false);
+        resetTracks();
+        return model.showRules ? renderRules(model, appActions, s) : renderLobby(model, appActions, s);
+      }
+      const ctx = gameContext();
+      if (ctx) {
+        tickRequested = false;
+        const node = currentGame().presentation.render(ctx);
+        tracksPrimed = true;
+        ui?.setTicking((ctx.remainingMs !== null && !ctx.paused) || tickRequested);
+        return wrapGame(node, model, appActions, c.room);
+      }
+      return renderLobby(model, appActions, s);
+    }
+    ui?.setTicking(false);
+    resetTracks();
+    if (model.route === 'manual') return renderManualJoin(model, appActions, s);
+    if (model.route === 'join' || c.phase === 'joining') return renderJoin(model, appActions, s);
+    if (model.route === 'apps') return renderAppHome(model, appActions, s);
+    return renderHome(model, appActions, s);
+  };
+
   const scene: Scene = {
     id: 'root',
-    render() {
-      const c = model.client;
-      const s = safe();
-      if (c.phase === 'closed') return renderClosed(model, appActions, s);
-      if (c.phase === 'in-room' && c.room) {
-        if (c.room.status === 'lobby') {
-          ui?.setTicking(false);
-          resetTracks();
-          return model.showRules ? renderRules(model, appActions, s) : renderLobby(model, appActions, s);
-        }
-        const ctx = gameContext();
-        if (ctx) {
-          tickRequested = false;
-          const node = currentGame().presentation.render(ctx);
-          tracksPrimed = true;
-          ui?.setTicking((ctx.remainingMs !== null && !ctx.paused) || tickRequested);
-          return wrapGame(node, model, appActions, c.room);
-        }
-        return renderLobby(model, appActions, s);
-      }
-      ui?.setTicking(false);
-      resetTracks();
-      if (model.route === 'manual') return renderManualJoin(model, appActions, s);
-      if (model.route === 'join' || c.phase === 'joining') return renderJoin(model, appActions, s);
-      if (model.route === 'apps') return renderAppHome(model, appActions, s);
-      return renderHome(model, appActions, s);
-    },
+    render: () => withInputHint(renderRoute(), model, safe()),
   };
 
   // ---- 生命周期 -----------------------------------------------------------

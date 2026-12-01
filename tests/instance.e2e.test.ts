@@ -469,4 +469,20 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
       expect(room.players.find((p) => p.playerId === d.inst.getStatus().client.playerId)?.seat).toBe(i + 1);
     }
   });
+
+  it('等待文本输入时在画面顶部显示标题与提示，输入结束后移除', async () => {
+    const { devices, run } = await setup(12);
+    const host = devices[0]!;
+    let resolve: (v: string | null) => void = () => undefined;
+    host.platform.promptText = () => new Promise((r) => (resolve = r));
+    click(host, '修改');
+    await run(100);
+    const texts = host.inst.debug!.ui()!.texts();
+    expect(texts).toContain('✏️ 设置昵称');
+    expect(texts).toContain('最多 12 个字');
+    resolve('新昵称');
+    await run(100);
+    expect(host.inst.debug!.ui()!.texts()).toContain('新昵称');
+    expect(host.inst.debug!.ui()!.texts().some((t) => t.startsWith('✏️'))).toBe(false);
+  });
 });

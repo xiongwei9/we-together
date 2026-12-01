@@ -25,6 +25,8 @@ export interface AppModel {
   saved: SavedSession | null;
   client: ClientState;
   hostInfo: { address: string | null; password: string | null } | null;
+  /** 正在等待的文本输入（标题与提示），用于在画面顶部显示 */
+  inputting: { title: string; hint: string | null } | null;
 }
 
 export interface AppActions {
@@ -419,6 +421,33 @@ export function wrapGame(game: UINode, m: AppModel, a: AppActions, room: RoomVie
       finishedBar,
       banner ? { kind: 'box', dir: 'column', absolute: true, style: { padding: [8, 12, 0, 12] }, children: [banner] } : null,
       pauseModal,
+    ],
+    { flex: 1 },
+  );
+}
+
+/**
+ * 文本输入提示：等待输入期间在画面顶部显示标题与提示。
+ * 微信原生键盘只有贴在键盘上的输入栏，没有标题，玩家靠这里知道在输入什么；不拦截点击与滚动。
+ */
+export function withInputHint(node: UINode, m: AppModel, safe: { top: number }): UINode {
+  const input = m.inputting;
+  if (!input) return node;
+  return stack(
+    [
+      node,
+      {
+        kind: 'box',
+        dir: 'column',
+        absolute: true,
+        style: { padding: [safe.top + 8, 12, 0, 12] },
+        children: [
+          column({ bg: 'rgba(20,18,28,0.96)', radius: 12, padding: [10, 14, 10, 14], gap: 4, borderColor: theme.primary, borderWidth: 1 }, [
+            text(`✏️ ${input.title}`, { size: 16, weight: 'bold', color: theme.primary }),
+            input.hint ? text(input.hint, { size: 13, color: theme.muted }) : null,
+          ]),
+        ],
+      },
     ],
     { flex: 1 },
   );

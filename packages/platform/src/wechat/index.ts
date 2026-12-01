@@ -160,11 +160,13 @@ export function createWechatPlatform(options: { audioClips?: Record<string, stri
           wx.offKeyboardComplete(onComplete);
           resolve(v);
         };
+        // 点键盘上的「完成」才算确认；未确认就收起键盘（点空白处、返回等）视为取消，与 Web 浮层一致。
+        // 确认时 onKeyboardConfirm 先于 onKeyboardComplete 触发，之后的 complete 被忽略
         const onConfirm = (res: { value: string }): void => {
           finish(res.value);
           wx.hideKeyboard({});
         };
-        const onComplete = (res: { value: string }): void => finish(res.value);
+        const onComplete = (): void => finish(null);
         wx.onKeyboardConfirm(onConfirm);
         wx.onKeyboardComplete(onComplete);
         wx.showKeyboard({
