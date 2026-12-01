@@ -69,8 +69,6 @@ body {
   align-items: flex-end;
   background: rgba(0, 0, 0, 0.6);
   pointer-events: auto;
-  /* padding-bottom 由脚本按虚拟键盘遮挡高度设置 */
-  transition: padding-bottom 0.15s ease-out;
 }
 
 .we-prompt-box {
@@ -83,6 +81,11 @@ body {
   background: var(--panel);
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* 虚拟键盘弹出时（由脚本按 visualViewport 切换）：底部安全区被键盘覆盖，输入框直接贴住键盘 */
+.we-prompt.keyboard .we-prompt-box {
+  padding-bottom: 14px;
 }
 
 .we-prompt-title {

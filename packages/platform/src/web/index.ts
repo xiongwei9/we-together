@@ -306,20 +306,41 @@ export function createWebPlatform(options: WebPlatformOptions): Platform {
         actions.append(cancel, ok);
         box.append(title, input, actions);
         wrap.append(box);
-        overlayHost.append(wrap);
-        // 虚拟键盘弹出时（iOS 不缩小布局视口，Android 默认也只缩小可视视口），
-        // 浮层底部留出被键盘遮住的高度，让输入框始终位于键盘上方
-        const vv = window.visualViewport;
-        const fitKeyboard = (): void => {
-          const visibleBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-          const covered = Math.max(0, wrap.getBoundingClientRect().bottom - visibleBottom);
-          wrap.style.paddingBottom = `${covered}px`;
+        // Web 客户端（page）：键盘弹出时 iOS 不缩小布局视口，Android 默认也只缩小可视视口，
+        // 挂在页面内的浮层会被键盘遮住。浮层改为 fixed 并跟随 visualViewport（可视区域）定位，
+        // 输入框贴在键盘上方；挂到 body 以免受宽屏下 #app 的 transform 影响。模拟器仍挂在实例 Tile 内。
+        const vv = options.page ? window.visualViewport : null;
+        const fitViewport = (): void => {
+          const host = overlayHost.getBoundingClientRect();
+          // 可视区域比容器矮即视为键盘弹出：纵向占满可视区域；否则与容器重合（宽屏居中布局）
+          const keyboard = !!vv && vv.height < host.height - 1;
+          const top = keyboard ? vv.offsetTop : host.top;
+          const height = keyboard ? vv.height : host.height;
+          wrap.classList.toggle('keyboard', keyboard);
+          Object.assign(wrap.style, { position: 'fixed', inset: 'auto', left: `${host.left}px`, width: `${host.width}px`, top: `${top}px`, height: `${height}px` });
         };
-        vv?.addEventListener('resize', fitKeyboard);
-        vv?.addEventListener('scroll', fitKeyboard);
+        // iOS 的 visualViewport resize 可能早于 height 更新：立即定位一次，下一帧再校正一次
+        let refit: number | null = null;
+        const scheduleFit = (): void => {
+          fitViewport();
+          if (refit !== null) cancelAnimationFrame(refit);
+          refit = requestAnimationFrame(() => {
+            refit = null;
+            fitViewport();
+          });
+        };
+        if (options.page) {
+          document.body.append(wrap);
+          fitViewport();
+          vv?.addEventListener('resize', scheduleFit);
+          vv?.addEventListener('scroll', scheduleFit);
+          // 获得焦点即将弹出键盘：先定位一次，不依赖 resize 事件
+          input.addEventListener('focus', scheduleFit);
+        } else overlayHost.append(wrap);
         const finish = (value: string | null): void => {
-          vv?.removeEventListener('resize', fitKeyboard);
-          vv?.removeEventListener('scroll', fitKeyboard);
+          vv?.removeEventListener('resize', scheduleFit);
+          vv?.removeEventListener('scroll', scheduleFit);
+          if (refit !== null) cancelAnimationFrame(refit);
           // iOS 收起键盘后可能残留页面滚动
           if (options.page && (window.scrollX || window.scrollY)) window.scrollTo(0, 0);
           wrap.remove();
