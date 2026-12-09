@@ -30,5 +30,6 @@ pnpm install
 
 - [架构与实现](docs/local-multiplayer-game-design-v0.2.md)说明平台、传输、房间会话、规则插件和依赖关系。
 - [开发约束](AGENTS.md)记录代码边界、测试要求和工作区操作约定。
+- [上线合规](docs/COMPLIANCE.md)记录产品名与商标、素材、用户生成内容、平台准入和隐私说明。
 - 共享包说明见 [platform](packages/platform/README.md)、[framework](packages/framework/README.md)、[multiplayer](packages/multiplayer/README.md)、[game-app](packages/game-app/README.md) 和 [testing](packages/testing/README.md)。
 - 玩法与线上约定见[狼人杀规则](games/werewolf/werewolf-6-9-rules.md)和[失落的城市规则](games/lost-cities/lost-cities-game-rules.md)。

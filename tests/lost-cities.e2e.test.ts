@@ -152,7 +152,7 @@ describe('多游戏 app：app 首页选择失落的城市并通过 Canvas UI 对
 
     // 启动进入 app 首页：主题 + 游戏列表
     for (const d of devices) {
-      expect(texts(d)).toEqual(expect.arrayContaining(['We Together', '选择游戏', '狼人杀', '失落的城市']));
+      expect(texts(d)).toEqual(expect.arrayContaining(['We Together', '选择游戏', '月夜狼踪', '失落的城市']));
       expect(d.inst.getStatus().gameId).toBeNull();
     }
     // 进入游戏首页后可以返回 app 首页
@@ -176,8 +176,8 @@ describe('多游戏 app：app 首页选择失落的城市并通过 Canvas UI 对
     click(host, '完成');
     await run(100);
 
-    // 加入页只列出当前游戏的房间：在狼人杀里搜不到，回到 app 首页改选失落的城市
-    click(guest, '狼人杀');
+    // 加入页只列出当前游戏的房间：在月夜狼踪里搜不到，回到 app 首页改选失落的城市
+    click(guest, '月夜狼踪');
     await run(50);
     click(guest, '加入房间');
     await run(1500);

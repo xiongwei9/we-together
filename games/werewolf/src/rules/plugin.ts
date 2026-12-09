@@ -254,7 +254,8 @@ function createInitialState(ctx: GameContext<WerewolfConfig>): WerewolfState {
 
 export const werewolfRules: GamePlugin<WerewolfState, WerewolfAction, WerewolfPlayerView, WerewolfConfig, WerewolfEvent, WerewolfState['result']> = {
   id: 'werewolf',
-  title: '狼人杀',
+  // 产品名不用「狼人杀」（存在商标注册与争议）；上线前须完成商标检索，见 docs/COMPLIANCE.md
+  title: '月夜狼踪',
   rulesVersion: RULES_VERSION,
   defaultConfig: DEFAULT_CONFIG,
 

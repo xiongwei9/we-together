@@ -1,18 +1,20 @@
 import { button, card, column, list, modal, pressable, row, scroll, spacer, stack, text, theme, type UINode } from '@we/framework';
 import { ERROR_TEXT, ROOM_CODE, type ClientState, type DiscoveredRoom, type RoomPlayer, type RoomView, type RuleOption, type SavedSession } from '@we/multiplayer';
+import { displayNickname } from './nicknames';
 
-/** 公共场景：AppHome（主题 + 游戏选择）/ GameHome / Join / Lobby / Paused / Closed（设计 §12） */
+/** 公共场景：AppHome（主题 + 游戏选择）/ GameHome / Join / Lobby / Paused / Closed / About（设计 §12） */
 
 export interface AppModel {
   /** app 首页展示的主题 */
   app: { title: string; tagline: string };
   /** 已注册的游戏 */
-  games: readonly { id: string; title: string; icon: string; summary: string; rulesVersion: string }[];
+  games: readonly { id: string; title: string; icon: string; summary: string; description: string }[];
   /** 当前游戏（游戏首页、加入页使用） */
   selectedGame: string;
+  /** 本机昵称：启动时从预设昵称池自动分配，不可修改 */
   nickname: string;
-  /** apps：app 首页（多游戏）；home：游戏首页；join：局域网房间列表；manual：广播不可用时手动输入地址 */
-  route: 'apps' | 'home' | 'join' | 'manual';
+  /** apps：app 首页（多游戏）；home：游戏首页；join：局域网房间列表；manual：广播不可用时手动输入地址；about：关于与隐私 */
+  route: 'apps' | 'home' | 'join' | 'manual' | 'about';
   /** 入口决定的联机方式：局域网（同一 Wi-Fi，微信）或联网（服务器中继、房间号加入，Web） */
   network: 'lan' | 'online';
   form: { address: string; password: string };
@@ -32,8 +34,8 @@ export interface AppModel {
 export interface AppActions {
   selectGame(gameId: string): void;
   openAppHome(): void;
-  editNickname(): void;
-  randomizeNickname(): void;
+  openAbout(): void;
+  closeAbout(): void;
   createRoom(): void;
   openJoin(): void;
   cancelJoin(): void;
@@ -59,7 +61,11 @@ export interface AppActions {
 
 export const errorText = (code: string | null | undefined): string => (code ? (ERROR_TEXT[code] ?? code) : '');
 
-export const playerName = (p: RoomPlayer): string => `${p.seat}号 ${p.nickname}`;
+/** 他人昵称来自网络、不可信：一律经 displayNickname 过滤后显示 */
+export const playerName = (p: RoomPlayer): string => `${p.seat}号 ${displayNickname(p.nickname)}`;
+
+/** 游戏标题按 gameId 取本地注册的标题，不显示房主发来的文本 */
+const gameTitleOf = (m: AppModel, gameId: string): string => m.games.find((g) => g.id === gameId)?.title ?? '';
 
 /** 页面根容器：内容超出一屏时可上下滚动；key 区分页面，切换页面后从顶部开始 */
 function screen(key: string, safe: { top: number; bottom: number }, children: (UINode | null | false)[]): UINode {
@@ -87,12 +93,9 @@ function field(label: string, value: string, placeholder: string, onPress: () =>
   );
 }
 
-/** 昵称输入框 + 「换一个」随机昵称 */
-function nicknameField(m: AppModel, a: AppActions): UINode {
-  return row({ gap: 8, align: 'end' }, [
-    column({ flex: 1 }, [field('我的昵称', m.nickname, '点击设置昵称', a.editNickname)]),
-    button('🎲 换一个', { onPress: a.randomizeNickname, variant: 'secondary', height: 50, width: 116, size: 15 }),
-  ]);
+/** 入口页底部的「关于与隐私」入口 */
+function aboutLink(a: AppActions): UINode {
+  return row({ justify: 'center' }, [button('关于与隐私', { onPress: a.openAbout, variant: 'ghost', height: 28, size: 12 })]);
 }
 
 /** 未结束房间的恢复入口（app 首页与游戏首页共用） */
@@ -144,6 +147,7 @@ export function renderAppHome(m: AppModel, a: AppActions, safe: { top: number; b
       color: theme.muted,
       align: 'center',
     }),
+    aboutLink(a),
   ]);
 }
 
@@ -157,9 +161,8 @@ export function renderHome(m: AppModel, a: AppActions, safe: { top: number; bott
     spacer(0.4),
     text(game.icon, { size: 56, align: 'center' }),
     text(game.title, { size: 30, weight: 'bold', align: 'center', color: theme.primary }),
-    text(`规则 ${game.rulesVersion}`, { size: 13, align: 'center', color: theme.muted }),
+    game.description ? text(game.description, { size: 14, align: 'center', color: theme.muted }) : null,
     spacer(0.4),
-    nicknameField(m, a),
     savedCard(m, a, busy),
     button('创建房间', { onPress: busy || m.bootError ? undefined : a.createRoom, height: 56 }),
     button(online ? '输入房间号加入' : '加入房间', { onPress: busy || m.bootError ? undefined : a.openJoin, variant: 'secondary', height: 56 }),
@@ -172,20 +175,22 @@ export function renderHome(m: AppModel, a: AppActions, safe: { top: number; bott
       color: theme.muted,
       align: 'center',
     }),
+    // 只注册一个游戏时游戏首页即入口页
+    m.games.length === 1 ? aboutLink(a) : null,
   ]);
 }
 
-function roomCard(r: DiscoveredRoom, a: AppActions, disabled: boolean): UINode {
+function roomCard(m: AppModel, r: DiscoveredRoom, a: AppActions, disabled: boolean): UINode {
   const full = r.players >= r.capacity;
   const joinable = r.status === 'lobby' && !full;
   const state = r.status !== 'lobby' ? '游戏中' : full ? '已满' : '等待加入';
   return pressable(
     column({ bg: theme.surface, radius: 12, padding: [12, 14, 12, 14], gap: 4, borderColor: joinable ? theme.border : '#2a2738', borderWidth: 1, opacity: joinable ? 1 : 0.5 }, [
       row({ gap: 8 }, [
-        text(`${r.hostName} 的房间`, { size: 17, weight: 'bold', flex: 1, maxLines: 1 }),
+        text(`${displayNickname(r.hostName)} 的房间`, { size: 17, weight: 'bold', flex: 1, maxLines: 1 }),
         r.hasPassword ? text('🔒 需密码', { size: 13, color: theme.primary }) : null,
       ]),
-      text(`${r.gameTitle} · ${r.players}/${r.capacity} 人 · ${state}`, { size: 13, color: theme.muted }),
+      text(`${gameTitleOf(m, r.gameId)} · ${r.players}/${r.capacity} 人 · ${state}`, { size: 13, color: theme.muted }),
     ]),
     joinable && !disabled ? () => a.joinDiscovered(r) : undefined,
   );
@@ -195,9 +200,8 @@ export function renderJoin(m: AppModel, a: AppActions, safe: { top: number; bott
   const joining = m.client.phase === 'joining';
   return screen('join', safe, [
     header('加入房间', `${m.games.find((g) => g.id === m.selectedGame)?.title ?? ''} · ${m.searching ? '正在搜索同一 Wi-Fi 下的房间…' : '已停止搜索'}`),
-    nicknameField(m, a),
     m.rooms.length
-      ? list(m.rooms, (r) => roomCard(r, a, joining || !m.nickname))
+      ? list(m.rooms, (r) => roomCard(m, r, a, joining || !m.nickname))
       : card([
           text('暂未发现房间', { size: 16, align: 'center' }),
           text('请确认与房主连接同一 Wi-Fi；公共 Wi-Fi 可能隔离设备，可改用手机热点或手动输入地址。', { size: 13, color: theme.muted, align: 'center' }),
@@ -217,7 +221,6 @@ export function renderManualJoin(m: AppModel, a: AppActions, safe: { top: number
   const busy = joining || m.busy !== null;
   return screen('manual', safe, [
     online ? header('输入房间号', '向房主索取 6 位房间号') : header('手动加入', '局域网搜索不到时，向房主索取地址'),
-    nicknameField(m, a),
     online ? field('房间号', m.form.address, '6 位数字', a.editAddress) : field('房间地址', m.form.address, '例如 192.168.1.10:20000', a.editAddress),
     field('房间密码（可选）', m.form.password ? '•'.repeat(m.form.password.length) : '', '无密码可不填', a.editPassword),
     m.busy ? text(m.busy, { align: 'center', color: theme.muted }) : null,
@@ -263,7 +266,7 @@ function seatTile(p: RoomPlayer | null, seat: number, mine: boolean): UINode {
         spacer(1),
         p ? text(!p.connected ? '离线' : p.ready ? '已准备' : '未准备', { size: 11, color: !p.connected ? theme.danger : p.ready ? theme.success : theme.muted }) : null,
       ]),
-      text(p ? p.nickname : '空位', { size: 15, color: p ? theme.text : theme.muted, maxLines: 1 }),
+      text(p ? displayNickname(p.nickname) : '空位', { size: 15, color: p ? theme.text : theme.muted, maxLines: 1 }),
     ],
   );
 }
@@ -283,7 +286,7 @@ export function renderLobby(m: AppModel, a: AppActions, safe: { top: number; bot
   // 联网房间：房主的中继编号即房间号，所有人都显示以便转告
   const roomCode = c.hostAddress && ROOM_CODE.test(c.hostAddress) ? c.hostAddress : null;
   return screen('lobby', safe, [
-    header(room.gameTitle, `${roomCode ? `联网房间号 ${roomCode}` : `房间 ${room.roomId.slice(-6)}`} · ${room.players.length}/${room.capacity.max} 人`),
+    header(gameTitleOf(m, room.gameId), `${roomCode ? `联网房间号 ${roomCode}` : `房间 ${room.roomId.slice(-6)}`} · ${room.players.length}/${room.capacity.max} 人`),
     linkBanner(c, a),
     m.hostInfo
       ? card(
@@ -375,6 +378,34 @@ export function renderClosed(m: AppModel, a: AppActions, safe: { top: number; bo
   ]);
 }
 
+/** 关于与隐私：说明收集与传输的数据、内容范围及素材来源；内容变化时同步 docs/COMPLIANCE.md */
+export function renderAbout(m: AppModel, a: AppActions, safe: { top: number; bottom: number }): UINode {
+  const online = m.network === 'online';
+  const section = (title: string, lines: string[]): UINode =>
+    card([text(title, { size: 16, weight: 'bold' }), ...lines.map((l) => text(`· ${l}`, { size: 13, color: theme.muted }))], { gap: 6, padding: 14 });
+  return screen('about', safe, [
+    header('关于与隐私', m.app.title),
+    section('游戏', m.games.map((g) => g.title)),
+    section('隐私说明', [
+      '无需注册或登录，不收集手机号、位置、通讯录、相册等个人信息。',
+      '昵称从预设词库随机生成，不能自由输入；仅保存在本机，加入房间时显示给同房间玩家。',
+      online
+        ? '对局数据经联网服务器转发给同房间玩家；服务器只做转发，不解析、不保存对局内容。'
+        : '对局数据只在同一 Wi-Fi 下的设备之间直接传输，不经过服务器；为建立连接会读取本机局域网 IP 地址。',
+      '本机仅保存昵称和未结束房间的恢复信息，删除本游戏的本地数据即可清除。',
+    ]),
+    section('内容说明', [
+      '游戏内没有文字或语音聊天，发言在线下面对面进行。',
+      '免费游戏，无充值、无广告、无排行奖励。',
+    ]),
+    section('版权说明', [
+      '界面、文字和规则说明均为自行制作；未使用第三方美术、音效或字体素材，图标为系统表情符号。',
+    ]),
+    spacer(1),
+    button('返回', { onPress: a.closeAbout, height: 52, variant: 'secondary' }),
+  ]);
+}
+
 /** 游戏场景外壳：连接提示 + 暂停弹窗 */
 export function wrapGame(game: UINode, m: AppModel, a: AppActions, room: RoomView): UINode {
   const c = m.client;
@@ -386,7 +417,7 @@ export function wrapGame(game: UINode, m: AppModel, a: AppActions, room: RoomVie
     const names = paused.disconnected
       .map((id) => room.players.find((p) => p.playerId === id))
       .filter((p): p is RoomPlayer => !!p)
-      .map((p) => `${p.seat}号 ${p.nickname}`);
+      .map(playerName);
     pauseModal = modal(
       card([
         text('游戏暂停', { size: 22, weight: 'bold', align: 'center' }),

@@ -1,5 +1,5 @@
 {
-  "description": "we-together 本地多人狼人杀（测试用；请在微信开发者工具中替换为自己的测试 AppID）",
+  "description": "We Together 局域网多人聚会小游戏（测试用；请在微信开发者工具中替换为自己的测试 AppID）",
   "compileType": "game",
   "appid": "touristappid",
   "projectname": "we-together",

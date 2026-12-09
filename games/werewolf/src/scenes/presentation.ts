@@ -23,7 +23,7 @@ const PHASE_NAME: Record<Phase, string> = {
   'pk-vote': '白天 · PK 投票',
   finished: '游戏结束',
 };
-const CAUSE_NAME: Record<DeathCause, string> = { wolf: '狼刀', poison: '毒杀', exile: '放逐', shot: '枪杀', explode: '自爆' };
+const CAUSE_NAME: Record<DeathCause, string> = { wolf: '狼人袭击', poison: '毒药', exile: '放逐', shot: '猎人带走', explode: '自爆' };
 const WINNER_NAME: Record<Winner, string> = { wolf: '狼人阵营胜利', good: '好人阵营胜利', draw: '平局', none: '无结果结束' };
 
 type Ctx = GameSceneContext & { view: WerewolfPlayerView };
@@ -43,7 +43,7 @@ function roleDesc(v: WerewolfPlayerView, role: Role): string {
     case 'witch':
       return `解药、毒药各一瓶，同一夜最多用一种；${selfSave}。解药用完后不再得知刀口。`;
     case 'hunter':
-      return '被狼刀或被放逐出局时可以开枪带走一名玩家；被毒杀时不能开枪。';
+      return '被狼人袭击或被放逐出局时可以开枪带走一名玩家；被毒药淘汰时不能开枪。';
     case 'villager':
       return '没有夜间技能。白天通过发言和投票找出狼人。';
   }

@@ -427,7 +427,7 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
     expect(view(host)?.phase).toBe('night-wolf');
     expect(host.platform.announcements.some((a) => a.includes('自爆，身份是狼人'))).toBe(true);
   });
-  it('随机昵称：首次启动从昵称池分配并保存，可「换一个」；期望座位让实例 pN 坐 N 号', async () => {
+  it('随机昵称：首次启动从昵称池分配并保存，作为房间内昵称；期望座位让实例 pN 坐 N 号', async () => {
     const clock = createManualClock(1000);
     const network = createVirtualNetwork({ networkId: 'nick-net', clock, seed: 23 });
     const run = async (ms: number): Promise<void> => {
@@ -444,18 +444,9 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
     const starting = Promise.all(devices.map((d) => d.inst.start()));
     await run(100);
     await starting;
-    const nick = (d: (typeof devices)[0]): string => d.inst.debug!.ui()!.texts().find((t, i, all) => all[i - 1] === '我的昵称') ?? '';
-    for (const d of devices) {
-      expect(nick(d)).not.toBe('');
-      expect(nick(d)).not.toBe('点击设置昵称');
-      expect(await d.platform.storage.get('nickname')).toBe(nick(d));
-    }
+    const nicks = await Promise.all(devices.map((d) => d.platform.storage.get('nickname')));
+    for (const n of nicks) expect(n).toBeTruthy();
     const host = devices[0]!;
-    const before = nick(host);
-    click(host, '换一个');
-    await run(100);
-    expect(nick(host)).not.toBe(before);
-    expect(await host.platform.storage.get('nickname')).toBe(nick(host));
 
     await Promise.all([host.inst.actions.createRoom({ password: '' }), run(200)]);
     // 倒序、并发加入：座位仍与实例编号一致
@@ -466,7 +457,9 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
     await run(1500);
     const room = host.inst.getStatus().client.room!;
     for (const [i, d] of devices.entries()) {
-      expect(room.players.find((p) => p.playerId === d.inst.getStatus().client.playerId)?.seat).toBe(i + 1);
+      const p = room.players.find((x) => x.playerId === d.inst.getStatus().client.playerId);
+      expect(p?.seat).toBe(i + 1);
+      expect(p?.nickname).toBe(nicks[i]);
     }
   });
 
@@ -475,14 +468,14 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
     const host = devices[0]!;
     let resolve: (v: string | null) => void = () => undefined;
     host.platform.promptText = () => new Promise((r) => (resolve = r));
-    click(host, '修改');
+    click(host, '创建房间');
     await run(100);
     const texts = host.inst.debug!.ui()!.texts();
-    expect(texts).toContain('✏️ 设置昵称');
-    expect(texts).toContain('最多 12 个字');
-    resolve('新昵称');
-    await run(100);
-    expect(host.inst.debug!.ui()!.texts()).toContain('新昵称');
+    expect(texts).toContain('✏️ 房间密码（可选，留空则不设密码）');
+    expect(texts).toContain('不填则任何同一 Wi-Fi 的玩家都可加入');
+    resolve('1234');
+    await run(300);
+    expect(host.inst.getStatus().hostInfo?.password).toBe('1234');
     expect(host.inst.debug!.ui()!.texts().some((t) => t.startsWith('✏️'))).toBe(false);
   });
 });

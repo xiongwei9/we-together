@@ -10,5 +10,6 @@ export const lostCitiesGame: GamePluginDefinition = {
   presentation: lostCitiesPresentation,
   icon: '🗺️',
   summary: '2 人 · 策略卡牌',
+  description: '双人探险主题策略卡牌：经营五条探险路线，权衡投资与风险，三轮累计得分高者获胜。',
   bot: (view, rng) => chooseBotAction(view as LostCitiesPlayerView, rng),
 };

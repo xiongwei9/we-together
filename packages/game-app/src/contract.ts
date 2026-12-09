@@ -43,6 +43,11 @@ export interface GamePluginDefinition {
   icon?: string;
   /** app 首页游戏列表中的一句话介绍（人数、类型） */
   summary?: string;
+  /**
+   * 游戏首页标题下的一句话介绍（玩法类型与目标）。
+   * 面向用户展示：不使用他人商标或产品名（如「狼人杀」），不引用设计者或发行商，避免暴力用词，见 docs/COMPLIANCE.md
+   */
+  description?: string;
   /** 测试工具：根据本玩家视图给出一个自动行动（仅模拟器使用） */
   bot?: (view: unknown, rng: () => number) => unknown | null;
 }

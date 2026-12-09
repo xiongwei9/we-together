@@ -24,10 +24,11 @@ import {
   type Transport,
 } from '@we/multiplayer';
 import type { GamePluginDefinition, GameSceneContext } from './contract';
-import { pickNickname } from './nicknames';
+import { displayNickname, isAllowedNickname, pickNickname } from './nicknames';
 import {
   errorText,
   playerName,
+  renderAbout,
   renderAppHome,
   renderClosed,
   renderHome,
@@ -69,7 +70,7 @@ interface GameInstanceOptions {
   gameConfigs?: Readonly<Record<string, unknown>>;
   /** 仅模拟器：开启 Host Inspector / Debug Port */
   debug?: boolean;
-  /** 初始昵称；不提供且本机没有保存过昵称时，从昵称池随机分配 */
+  /** 初始昵称（模拟器与测试）；须为昵称池词条或「玩家N」，否则忽略。不提供且本机没有保存过合法昵称时，从昵称池随机分配 */
   defaultNickname?: string;
   /** 期望座位号（例如 Web 模拟器实例 pN 坐 N 号）；被占用时由 Host 分配最小空位 */
   seatHint?: number;
@@ -99,7 +100,7 @@ interface GameActions {
    * password 为 undefined 时弹出可选密码输入；传空串表示不设密码。
    * rules：开房时的规则取值（key → value），之后房主仍可在大厅修改
    */
-  createRoom(options?: { nickname?: string; password?: string; rules?: Record<string, string> }): Promise<boolean>;
+  createRoom(options?: { password?: string; rules?: Record<string, string> }): Promise<boolean>;
   searchRooms(): void;
   stopSearch(): void;
   /** app 首页选择游戏，进入该游戏的首页（多游戏时） */
@@ -107,9 +108,9 @@ interface GameActions {
   /** 从游戏首页返回 app 首页（多游戏时） */
   openAppHome(): void;
   /** 加入局域网发现的房间；需要密码且未提供时弹出输入 */
-  joinDiscovered(roomKey: string, options?: { password?: string; nickname?: string }): Promise<boolean>;
+  joinDiscovered(roomKey: string, options?: { password?: string }): Promise<boolean>;
   /** 兜底：按地址手动加入 */
-  joinRoom(address: string, password?: string, nickname?: string): Promise<boolean>;
+  joinRoom(address: string, password?: string): Promise<boolean>;
   resumeSaved(): Promise<boolean>;
   setReady(ready: boolean): void;
   /** 房主在大厅修改一项规则 */
@@ -197,9 +198,9 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
       title: options.app?.title ?? 'We Together',
       tagline: options.app?.tagline ?? (online ? '输入房间号，和朋友一起玩' : '同一 Wi-Fi，面对面一起玩'),
     },
-    games: games.map((g) => ({ id: g.rules.id, title: g.rules.title, icon: g.icon ?? '🎲', summary: g.summary ?? '', rulesVersion: g.rules.rulesVersion })),
+    games: games.map((g) => ({ id: g.rules.id, title: g.rules.title, icon: g.icon ?? '🎲', summary: g.summary ?? '', description: g.description ?? '' })),
     selectedGame: selected.rules.id,
-    nickname: options.defaultNickname ?? '',
+    nickname: options.defaultNickname && isAllowedNickname(options.defaultNickname) ? options.defaultNickname : '',
     route: multiGame ? 'apps' : 'home',
     network,
     form: { address: '', password: '' },
@@ -239,16 +240,10 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     }
   };
 
-  const ensureNickname = async (): Promise<string | null> => {
-    if (model.nickname) return model.nickname;
-    await editNickname();
-    return model.nickname || null;
-  };
-
-  const editNickname = async (): Promise<void> => {
-    const value = await askText({ title: '设置昵称', initial: model.nickname, maxLength: 12, placeholder: '最多 12 个字' });
-    if (value === null) return;
-    setNickname(value.trim().slice(0, 12));
+  /** 昵称只能来自预设昵称池（不提供自由输入），启动时已分配；此处兜底 */
+  const ensureNickname = async (): Promise<string> => {
+    if (!model.nickname) setNickname(await pickNickname(platform.random));
+    return model.nickname;
   };
 
   const setNickname = (nick: string): void => {
@@ -257,19 +252,15 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     platform.storage.set(NICK_KEY, nick).catch(() => undefined);
   };
 
-  const randomizeNickname = async (): Promise<void> => setNickname(await pickNickname(platform.random, model.nickname));
-
   const disposeHost = (): void => {
     host?.dispose();
     host = null;
     model.hostInfo = null;
   };
 
-  const createRoom = async (opts: { nickname?: string; password?: string; rules?: Record<string, string> } = {}): Promise<boolean> => {
+  const createRoom = async (opts: { password?: string; rules?: Record<string, string> } = {}): Promise<boolean> => {
     if (!client || !net || !ids || model.busy) return false;
-    if (opts.nickname) patch({ nickname: opts.nickname });
     const nick = await ensureNickname();
-    if (!nick) return false;
     let password = opts.password;
     if (password === undefined) {
       const placeholder = online ? '不填则任何知道房间号的玩家都可加入' : '不填则任何同一 Wi-Fi 的玩家都可加入';
@@ -339,11 +330,9 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     }
   };
 
-  const joinEndpoint = async (ep: Endpoint, gameId: string, password: string, nickname?: string): Promise<boolean> => {
+  const joinEndpoint = async (ep: Endpoint, gameId: string, password: string): Promise<boolean> => {
     if (!client || !net) return false;
-    if (nickname) patch({ nickname });
     const nick = await ensureNickname();
-    if (!nick) return false;
     if (online && !(await ensureOnline())) return false;
     disposeHost();
     const ok = await client.join({ link: net.remote(ep), hostAddress: codec.format(ep), password, nickname: nick, seat: options.seatHint, gameId });
@@ -354,17 +343,17 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     return ok;
   };
 
-  const joinRoom = async (address: string, password = '', nickname?: string): Promise<boolean> => {
+  const joinRoom = async (address: string, password = ''): Promise<boolean> => {
     const ep = online && !ROOM_CODE.test(address.trim()) ? null : codec.parse(address);
     if (!ep) {
       ui?.toast(online ? '房间号为 6 位数字' : '房间地址格式不正确');
       return false;
     }
     patch({ form: { address, password } });
-    return joinEndpoint(ep, selected.rules.id, password, nickname);
+    return joinEndpoint(ep, selected.rules.id, password);
   };
 
-  const joinDiscovered = async (roomKey: string, opts: { password?: string; nickname?: string } = {}): Promise<boolean> => {
+  const joinDiscovered = async (roomKey: string, opts: { password?: string } = {}): Promise<boolean> => {
     const room = model.rooms.find((r) => r.key === roomKey);
     if (!room) {
       ui?.toast('房间已不可见，请稍后重试');
@@ -372,11 +361,11 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     }
     let password = opts.password ?? '';
     if (room.hasPassword && opts.password === undefined) {
-      const input = await askText({ title: `输入「${room.hostName} 的房间」密码`, maxLength: MAX_PASSWORD });
+      const input = await askText({ title: `输入「${displayNickname(room.hostName)} 的房间」密码`, maxLength: MAX_PASSWORD });
       if (input === null) return false;
       password = input;
     }
-    return joinEndpoint(room.endpoint, room.gameId, password, opts.nickname);
+    return joinEndpoint(room.endpoint, room.gameId, password);
   };
 
   function searchRooms(): void {
@@ -463,8 +452,8 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
   const appActions: AppActions = {
     selectGame,
     openAppHome,
-    editNickname: () => void editNickname(),
-    randomizeNickname: () => void randomizeNickname(),
+    openAbout: () => patch({ route: 'about' }),
+    closeAbout: () => patch({ route: multiGame ? 'apps' : 'home' }),
     createRoom: () => void createRoom(),
     openJoin: () => {
       // 联网：输入房间号；局域网：搜索同一 Wi-Fi 下的房间
@@ -601,6 +590,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     resetTracks();
     if (model.route === 'manual') return renderManualJoin(model, appActions, s);
     if (model.route === 'join' || c.phase === 'joining') return renderJoin(model, appActions, s);
+    if (model.route === 'about') return renderAbout(model, appActions, s);
     if (model.route === 'apps') return renderAppHome(model, appActions, s);
     return renderHome(model, appActions, s);
   };
@@ -634,8 +624,9 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
       ui = createUiApp(platform);
       ui.setScene(scene);
       const savedNick = await platform.storage.get(NICK_KEY).catch(() => null);
-      if (savedNick && !model.nickname) model.nickname = savedNick;
-      // 首次启动：从昵称池随机分配并保存，之后保持不变（玩家可「换一个」或手动修改）
+      // 旧版本允许自由输入昵称：保存的昵称不在昵称池中时丢弃，重新分配
+      if (savedNick && isAllowedNickname(savedNick) && !model.nickname) model.nickname = savedNick;
+      // 首次启动：从昵称池随机分配并保存，之后保持不变
       if (!model.nickname) setNickname(await pickNickname(platform.random));
       try {
         ids = await createIdFactory(platform.random);
