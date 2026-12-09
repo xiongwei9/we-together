@@ -33,6 +33,9 @@ interface HeartbeatConfig {
 const DEFAULT_HEARTBEAT: HeartbeatConfig = { checkMs: 1000, suspectMs: 6000, lostMs: 10000 };
 const ROOM_CMD_CACHE_MAX = 500;
 const DISCOVER_MIN_INTERVAL_MS = 300;
+/** 每个房间在窗口期内允许的密码错误次数，超出后暂时拒绝加入 */
+const PASSWORD_WINDOW_MS = 60_000;
+const PASSWORD_MAX_FAILURES = 5;
 
 export interface HostInspection {
   room: RoomView;
@@ -44,6 +47,8 @@ export interface HostInspection {
 
 export interface HostAuthority {
   readonly roomId: string;
+  /** 服务端开房时，交给创建者用于首次绑定和后续恢复 */
+  readonly ownerSession: { playerId: string; credential: string } | null;
   /** 可选房间密码（展示给房主告知朋友）；null 表示无密码 */
   readonly password: string | null;
   /** 手动加入的兜底地址（局域网广播不可用时） */
@@ -72,16 +77,28 @@ interface HostOptions {
   debug?: boolean;
   heartbeat?: Partial<HeartbeatConfig>;
   onAnnounce?: (text: string) => void;
+  hosted?: HostedRoomOptions;
+}
+
+/** 服务端托管房间：房主不在本机，按超时回收房间 */
+interface HostedRoomOptions {
+  ownerNickname: string;
+  /** 所有玩家均无活动超过该时长时回收房间 */
+  idleTimeoutMs: number;
+  /** 房主开房后一直未连接时，超过该时长关闭房间 */
+  unboundTimeoutMs: number;
+  /** 房主连接过后离开，大厅或结算阶段超过该时长关闭房间；对局中按断线暂停 */
+  ownerAwayMs: number;
 }
 
 interface Session {
   playerId: string;
   credential: string;
   epoch: string;
-  link: Link;
+  link: Link | null;
   lastSeen: number;
   health: 'ok' | 'suspect' | 'lost';
-  joinRequestId: string;
+  joinRequestId: string | null;
   resumeRequestId: string | null;
 }
 
@@ -103,8 +120,11 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
   if (!configCheck.ok) throw new Error(`invalid game config: ${configCheck.code}`);
 
   const roomId = ids.next('r');
+  const createdAt = clock.now();
   const password = options.password?.trim().slice(0, MAX_PASSWORD) || null;
   const discoverSeen = new Map<string, number>();
+  let passwordFailures: number[] = [];
+  let ownerBound = false;
 
   const room: {
     hostId: string;
@@ -167,7 +187,12 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
 
   const sendToPlayer = (playerId: string, msg: HostMessage, reliable = true): void => {
     const s = sessions.get(playerId);
-    if (s) sendTo(s.link, playerId, s.epoch, msg, reliable);
+    if (s?.link) sendTo(s.link, playerId, s.epoch, msg, reliable);
+  };
+
+  const announce = (text: string): void => {
+    if (options.hosted) sendToPlayer(room.hostId, { type: 'ANNOUNCEMENT', payload: { text } });
+    else options.onAnnounce?.(text);
   };
 
   const isConnected = (playerId: string): boolean =>
@@ -291,7 +316,7 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
       scheduleTimer(m);
     }
     broadcastSnapshots();
-    for (const text of plugin.announce(prev, m.state, t.events)) options.onAnnounce?.(text);
+    for (const text of plugin.announce(prev, m.state, t.events)) announce(text);
     return { ok: true };
   };
 
@@ -308,7 +333,7 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
     broadcastRoom();
     scheduleTimer(m);
     broadcastSnapshots();
-    for (const text of plugin.announce(null, m.state, [])) options.onAnnounce?.(text);
+    for (const text of plugin.announce(null, m.state, [])) announce(text);
   };
 
   const handleGameCommand = (s: Session, env: ClientEnvelope & { type: 'GAME_COMMAND' }): void => {
@@ -356,6 +381,8 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
 
   const removePlayer = (playerId: string): void => {
     room.players = room.players.filter((p) => p.playerId !== playerId);
+    const requestId = sessions.get(playerId)?.joinRequestId;
+    if (requestId) joinRequests.delete(requestId);
     sessions.delete(playerId);
   };
 
@@ -422,7 +449,7 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
         room.status = 'lobby';
         room.matchId = null;
         // 新一局：清空身份与命令；离线玩家移出座位
-        for (const p of room.players.filter((x) => !x.connected)) removePlayer(p.playerId);
+        for (const p of room.players.filter((x) => !x.connected && !x.isHost)) removePlayer(p.playerId);
         room.players.forEach((p) => (p.ready = p.isHost));
         broadcastRoom();
         return { ok: true };
@@ -448,10 +475,24 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
       roomCmdCache.set(key, { hash, result });
       if (roomCmdCache.size > ROOM_CMD_CACHE_MAX) roomCmdCache.delete(roomCmdCache.keys().next().value!);
     }
-    sendTo(s.link, s.playerId, s.epoch, { type: 'COMMAND_RESULT', payload: { commandId: env.payload.commandId, ...result } });
+    if (s.link) sendTo(s.link, s.playerId, s.epoch, { type: 'COMMAND_RESULT', payload: { commandId: env.payload.commandId, ...result } });
   };
 
   // ---- 加入 / 恢复 ---------------------------------------------------------
+
+  const addPlayer = async (nickname: string, isHost: boolean, link: Link | null, requestId: string | null, preferredSeat?: number): Promise<Session> => {
+    const playerId = ids.next('p');
+    const credential = await ids.secret(18);
+    const epoch = ids.next('e');
+    const seat = freeSeat(preferredSeat);
+    if (isHost) room.hostId = playerId;
+    room.players.push({ playerId, nickname, seat, ready: isHost, connected: link !== null, isHost });
+    const session: Session = {
+      playerId, credential, epoch, link, lastSeen: clock.now(), health: link ? 'ok' : 'lost', joinRequestId: requestId, resumeRequestId: null,
+    };
+    sessions.set(playerId, session);
+    return session;
+  };
 
   const handleJoin = async (env: ClientEnvelope & { type: 'JOIN_REQUEST' }, reply: Link): Promise<void> => {
     const { requestId } = env.payload;
@@ -459,7 +500,7 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
     const existing = joinRequests.get(requestId);
     if (existing) {
       const s = sessions.get(existing);
-      if (s && s.link.key === reply.key)
+      if (s?.link?.key === reply.key)
         sendTo(reply, s.playerId, s.epoch, {
           type: 'JOIN_ACCEPT',
           payload: { requestId, playerId: s.playerId, credential: s.credential, sessionEpoch: s.epoch, room: roomView() },
@@ -469,33 +510,26 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
     if (env.payload.protocol !== PROTOCOL_VERSION) return reject('PROTOCOL');
     if (env.payload.gameId !== plugin.id) return reject('WRONG_GAME');
     if (room.status === 'closed') return reject('ROOM_CLOSED');
-    if (password !== null && env.payload.password !== password) return reject('BAD_PASSWORD');
+    if (password !== null) {
+      const now = clock.now();
+      passwordFailures = passwordFailures.filter((t) => now - t < PASSWORD_WINDOW_MS);
+      if (passwordFailures.length >= PASSWORD_MAX_FAILURES) return reject('TOO_MANY_ATTEMPTS');
+      if (env.payload.password !== password) {
+        passwordFailures.push(now);
+        return reject('BAD_PASSWORD');
+      }
+    }
     if (room.status !== 'lobby') return reject('GAME_IN_PROGRESS');
     const nickname = sanitizeNickname(env.payload.nickname);
     if (!nickname) return reject('BAD_NICKNAME');
     const isLoopback = reply.key === LOOPBACK_KEY;
     if (!room.hostId && !isLoopback) return reject('HOST_NOT_READY');
     // 同一设备重复加入（例如重启后未走恢复）：替换旧座位
-    for (const s of [...sessions.values()]) if (s.link.key === reply.key && s.playerId !== room.hostId) removePlayer(s.playerId);
+    for (const s of [...sessions.values()]) if (s.link?.key === reply.key && s.playerId !== room.hostId) removePlayer(s.playerId);
     if (room.players.length >= plugin.playerCount(config).max) return reject('ROOM_FULL');
 
-    const playerId = ids.next('p');
-    const credential = await ids.secret(18);
-    const epoch = ids.next('e');
-    const seat = freeSeat(env.payload.seat);
     const isHost = !room.hostId && isLoopback;
-    if (isHost) room.hostId = playerId;
-    room.players.push({ playerId, nickname, seat, ready: isHost, connected: true, isHost });
-    sessions.set(playerId, {
-      playerId,
-      credential,
-      epoch,
-      link: reply,
-      lastSeen: clock.now(),
-      health: 'ok',
-      joinRequestId: requestId,
-      resumeRequestId: null,
-    });
+    const { playerId, credential, epoch } = await addPlayer(nickname, isHost, reply, requestId, env.payload.seat);
     joinRequests.set(requestId, playerId);
     room.roomVersion++;
     sendTo(reply, playerId, epoch, {
@@ -508,11 +542,13 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
   const handleResume = (env: ClientEnvelope & { type: 'RESUME_REQUEST' }, reply: Link): void => {
     const { requestId, playerId, credential } = env.payload;
     const s = sessions.get(playerId);
-    if (!s || s.credential !== credential || room.status === 'closed') {
-      sendTo(reply, '', '', { type: 'RESUME_REJECT', payload: { requestId, code: 'BAD_CREDENTIAL' } });
+    const roomMissing = env.roomId !== roomId || room.status === 'closed';
+    if (roomMissing || !s || s.credential !== credential) {
+      const code = options.hosted && roomMissing ? 'ROOM_NOT_FOUND' : 'BAD_CREDENTIAL';
+      sendTo(reply, '', '', { type: 'RESUME_REJECT', payload: { requestId, code } });
       return;
     }
-    if (s.resumeRequestId !== requestId || s.link.key !== reply.key) {
+    if (s.resumeRequestId !== requestId || s.link?.key !== reply.key) {
       // 重新绑定当前地址并签发新 sessionEpoch；旧 epoch 消息被拒绝
       s.resumeRequestId = requestId;
       s.link = reply;
@@ -520,9 +556,11 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
     }
     s.lastSeen = clock.now();
     s.health = 'ok';
+    if (playerId === room.hostId) ownerBound = true;
     const me = room.players.find((p) => p.playerId === playerId);
     if (me) me.connected = true;
-    sendTo(reply, playerId, s.epoch, { type: 'RESUME_ACCEPT', payload: { requestId, playerId, sessionEpoch: s.epoch, room: roomView() } });
+    const ownerInfo = options.hosted && playerId === room.hostId ? { ownerPassword: password ?? '' } : {};
+    sendTo(reply, playerId, s.epoch, { type: 'RESUME_ACCEPT', payload: { requestId, playerId, sessionEpoch: s.epoch, room: roomView(), ...ownerInfo } });
     broadcastRoom();
     refreshDisconnectPause();
     sendSnapshot(playerId);
@@ -580,11 +618,11 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
     if (!env) return;
     if (env.type === 'DISCOVER') return handleDiscover(env, reply);
     if (env.type === 'JOIN_REQUEST') return handleJoin(env, reply);
-    if (env.roomId !== roomId) return;
     if (env.type === 'RESUME_REQUEST') return handleResume(env, reply);
+    if (env.roomId !== roomId) return;
     // 身份只从会话绑定解析：from + epoch + 来源地址全部匹配
     const s = sessions.get(env.from);
-    if (!s || s.epoch !== env.sessionEpoch || s.link.key !== reply.key) {
+    if (!s || s.epoch !== env.sessionEpoch || s.link?.key !== reply.key) {
       sendTo(reply, env.from, env.sessionEpoch, { type: 'SESSION_REJECT', payload: { code: 'UNKNOWN_SESSION', epoch: env.sessionEpoch } }, false);
       return;
     }
@@ -604,6 +642,7 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
     }
   };
 
+  const owner = options.hosted ? await addPlayer(sanitizeNickname(options.hosted.ownerNickname), true, null, null) : null;
   const offInbound = net.onHostInbound((raw, reply) => enqueue(() => handleInbound(raw, reply)));
 
   // ---- 心跳检查 -----------------------------------------------------------
@@ -611,11 +650,25 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
   const checkHeartbeats = (): void => {
     heartbeatCancel = null;
     if (disposed || room.status === 'closed') return;
+    const now = clock.now();
+    const hosted = options.hosted;
+    if (hosted) {
+      const idle = hosted.idleTimeoutMs;
+      if (now - createdAt > idle && [...sessions.values()].every((s) => now - s.lastSeen > idle)) {
+        close('room-expired');
+        return;
+      }
+      // 房主不在时其他玩家无法开局：大厅和结算阶段超时关闭，对局中保留并按断线暂停
+      const ownerSeen = sessions.get(room.hostId)?.lastSeen ?? createdAt;
+      if (room.status !== 'playing' && now - ownerSeen > (ownerBound ? hosted.ownerAwayMs : hosted.unboundTimeoutMs)) {
+        close('host-left');
+        return;
+      }
+    }
     if (hostVisible) {
-      const now = clock.now();
       let changed = false;
       for (const s of sessions.values()) {
-        if (s.link.key === LOOPBACK_KEY) continue;
+        if (s.link?.key === LOOPBACK_KEY) continue;
         const p = room.players.find((x) => x.playerId === s.playerId);
         const idle = now - s.lastSeen;
         if (idle > hb.lostMs) {
@@ -639,7 +692,7 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
 
   function close(reason: string): void {
     if (room.status === 'closed') return;
-    for (const s of sessions.values()) sendTo(s.link, s.playerId, s.epoch, { type: 'ROOM_CLOSED', payload: { reason } });
+    for (const s of sessions.values()) sendToPlayer(s.playerId, { type: 'ROOM_CLOSED', payload: { reason } });
     room.status = 'closed';
     if (match) clearTimer(match);
     heartbeatCancel?.();
@@ -649,6 +702,7 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
 
   return {
     roomId,
+    ownerSession: owner && { playerId: owner.playerId, credential: owner.credential },
     password,
     address: options.address,
     setHostVisible(visible) {
@@ -677,7 +731,7 @@ export async function createHostAuthority(options: HostOptions): Promise<HostAut
         paused: pauseInfo(),
         sessions: [...sessions.values()].map((s) => ({
           playerId: s.playerId,
-          link: s.link.key,
+          link: s.link?.key ?? '',
           epoch: s.epoch,
           lastSeenAgoMs: now - s.lastSeen,
           health: s.health,

@@ -4,23 +4,26 @@
 
 ## 1. 项目范围
 
-同一套框架支持[狼人杀 6／9 人局](../games/werewolf/werewolf-6-9-rules.md)和[失落的城市双人比赛](../games/lost-cities/lost-cities-game-rules.md)。房主设备运行权威游戏逻辑，各玩家通过本地 Canvas 界面提交命令并接收自己的视图。
+同一套框架支持[狼人杀 6／9 人局](../games/werewolf/werewolf-6-9-rules.md)和[失落的城市双人比赛](../games/lost-cities/lost-cities-game-rules.md)。Web 的服务端运行权威游戏逻辑，微信和模拟器由房主设备运行。各玩家通过本地 Canvas 界面提交命令并接收自己的视图。
 
 ## 2. 客户端入口
 
 | 入口 | 应用实例 | 联机方式 | 玩家加入方式 |
 | --- | --- | --- | --- |
 | [微信小游戏](../apps/wechat/README.md) | 一个 | 局域网 UDP | 局域网列表，或手动输入房主的 `IP:端口` |
-| [Web 客户端](../apps/web/README.md) | 一个 | WebSocket 中继 | 6 位房间号 |
+| [Web 客户端](../apps/web/README.md) | 一个 | 服务端托管，WebSocket 同步 | 6 位房间号 |
 | [PC 模拟器](../apps/simulator/README.md) | 同页 2／6／9 个 | 默认虚拟局域网，可改用 WebSocket 中继 | 模拟局域网发现或输入房间号，可用工具栏批量操作 |
 
 入口创建实例时指定 `network` 和对应的 Transport。模拟器切换网络时重新创建实例。Web 客户端和微信使用不同的网络入口，各自在同一联机方式下与其他玩家互通。
 
-## 3. 联网中继
+## 3. 联网服务
 
-[中继服务](../apps/server/README.md)从 WebSocket 帧读取目标编号，转发载荷并将帧头改写为来源编号。联网房间号是房主连接的 6 位中继编号，内部 `roomId` 仍由 Host 管理。服务器在单进程内存中维护连接和编号的短期保留信息，游戏房间、玩家会话和对局状态均在房主设备。
+[联网服务](../apps/server/README.md)提供两种入口：
 
-联网实例启动时可进入首页，首次开房、加入或恢复时才连接中继。中继编号恢复和游戏会话恢复分别使用中继令牌与房间凭证，两者的生命周期独立。客户端帧格式和连接逻辑见 [relay-transport.ts](../packages/multiplayer/src/relay-transport.ts)。
+- Web 通过 `POST /game/rooms` 创建房间。服务端独立分配 6 位房间号，运行共享 Host，并持有权威房间、会话和对局状态。客户端通过 WebSocket `/game` 发送命令并同步视图。服务端重启会清除房间。
+- 模拟器通过 `/relay` 联网。中继从 WebSocket 帧读取目标编号，转发载荷并将帧头改写为来源编号。房主连接编号即房间号，房主设备管理会话和对局状态。
+
+联网实例启动时可进入首页，首次开房、加入或恢复时连接服务端。传输连接恢复与游戏会话恢复分别使用连接令牌与房间凭证。客户端帧格式和连接逻辑见 [relay-transport.ts](../packages/multiplayer/src/relay-transport.ts)。
 
 ## 4. 总体架构
 
@@ -31,12 +34,12 @@ Canvas 场景 → GameInstance.actions → PlayerClient
                                      ↓ 命令
                           DeviceNet / 可靠消息 / Transport
                                      ↓
-                          房主 Host → GamePlugin
+                               Host → GamePlugin
                                      ↓ 授权快照与命令结果
                           各玩家 PlayerClient → Canvas 场景
 ```
 
-房主设备同时创建 Host 和本机玩家 Client。本机玩家走 `DeviceNet` 的 loopback，仍使用消息编解码与正常的命令处理。远程玩家经字节传输接口收发消息。公开房间信息和按玩家投影的对局快照分别同步。
+Web 浏览器只创建玩家 Client，房主和其他玩家都通过网络访问服务端 Host。微信和模拟器的房主设备同时创建 Host 和本机玩家 Client，本机玩家走 `DeviceNet` 的 loopback，仍使用消息编解码与正常的命令处理。公开房间信息和按玩家投影的对局快照分别同步。
 
 ### 4.2 模块分工
 
@@ -47,7 +50,7 @@ Canvas 场景 → GameInstance.actions → PlayerClient
 
 ## 5. 项目结构与依赖
 
-pnpm workspace 管理 `apps/*`、`packages/*` 和 `games/*`。Web、模拟器和微信由 Vite 构建。微信正式入口和 UDP PoC 分别构建为 IIFE `game.js`。中继使用 Fastify 与 `@fastify/websocket`，通过 TypeScript 编译。
+pnpm workspace 管理 `apps/*`、`packages/*` 和 `games/*`。Web、模拟器和微信由 Vite 构建。微信正式入口和 UDP PoC 分别构建为 IIFE `game.js`。联网服务使用 Fastify 与 `@fastify/websocket`，通过 esbuild 打包共享 Host 和规则。
 
 以下为各包 `dependencies` 中的直接工作区依赖。
 
@@ -61,7 +64,7 @@ pnpm workspace 管理 `apps/*`、`packages/*` 和 `games/*`。Web、模拟器和
 | `@we/web` | platform、multiplayer、game-app、werewolf、lost-cities |
 | `@we/simulator` | platform、multiplayer、game-app、testing、werewolf、lost-cities |
 | `@we/wechat` | platform、framework、multiplayer、game-app、werewolf、lost-cities |
-| `@we/server` | 无（中继的联机测试通过 devDependencies 引用工作区包） |
+| `@we/server` | multiplayer、werewolf、lost-cities（只加载规则入口） |
 
 游戏的 `src/rules/` 使用 `multiplayer` 的契约和共享随机工具，`src/scenes/` 接入 Canvas UI。入口通过 `games: [werewolfGame, lostCitiesGame]` 静态注册游戏。通过 [核心 tsconfig](../tsconfig.core.json) 检查共享层的平台 API 边界。
 
@@ -89,15 +92,15 @@ pnpm workspace 管理 `apps/*`、`packages/*` 和 `games/*`。Web、模拟器和
 
 ### 7.3 会话与退出
 
-入房成功后取得 `playerId`、恢复凭证和 `sessionEpoch`。继续使用原会话时，心跳恢复后同步最新快照。客户端重建时可用本地凭证发起 `RESUME_REQUEST`，Host 校验后更新来源地址与 epoch，并返回授权快照。房间存活且原席位仍在时才能恢复。
+入房成功后取得 `playerId`、恢复凭证和 `sessionEpoch`。继续使用原会话时，心跳恢复后同步最新快照。客户端重建时可用本地凭证发起 `RESUME_REQUEST`，Host 校验后更新来源地址与 epoch，并返回授权快照。房间存活且原席位仍在时才能恢复。`roomId` 不匹配、房间已关闭或凭证错误时，Host 回复 `RESUME_REJECT`，Web 托管房间对前两种情况回复 `ROOM_NOT_FOUND`，其余入口回复 `BAD_CREDENTIAL`。例如房主设备重启后在同一地址开了新房间，旧客户端会收到拒绝并清除恢复记录。
 
-普通玩家离开大厅会释放席位；对局中离开会按断线处理。客户端主动离开、收到房间关闭或凭证被拒绝时清除本地恢复凭证。Host 权威状态保留在内存中，Host 退出后房间结束。
+普通玩家离开大厅会释放席位；对局中离开会按断线处理。客户端主动离开、收到房间关闭或凭证被拒绝时清除本地恢复凭证。Web 房主关页按掉线处理，持有原凭证时可恢复。房主在大厅或结算阶段离开超过 10 分钟会关闭 Web 房间，对局中则按断线暂停。房主开房后 2 分钟内未连接、全员超过 30 分钟无活动、房主主动解散或服务端重启也会清除 Web 房间。Web 的公开播报只发给房主页面，房主掉线期间的播报不补发。微信和模拟器的房主设备退出后房间结束。
 
 ## 8. Transport 与协议
 
 ### 8.1 端点与传输实现
 
-[Transport](../packages/multiplayer/src/transport.ts)使用字节数据报，端点有 `udp`、`memory`、`relay` 三种。UDP 用 IP 和端口区分设备，虚拟网络使用网络和节点编号，中继使用连接编号。广播用于两个局域网入口，联网入口使用编号定向发送。
+[Transport](../packages/multiplayer/src/transport.ts)使用字节数据报，端点有 `udp`、`memory`、`relay` 三种。UDP 用 IP 和端口区分设备，虚拟网络使用网络和节点编号。联网端点用编号区分连接或服务端房间。广播用于两个局域网入口，联网入口使用编号定向发送。
 
 ### 8.2 网络分层
 
@@ -125,7 +128,7 @@ Transport 收发数据报；可靠层负责 ACK、重发、分片和去重；`De
 
 ### 9.3 暂停与恢复
 
-Client 默认每 2 秒发送心跳，Host 以 6 秒和 10 秒作为可疑与掉线阈值。对局中确认玩家掉线后暂停，冻结 Host 计时，包括隐藏计时。所有玩家重连后解除断线暂停。房主切后台会额外触发暂停，回到前台后仍需手动点「继续游戏」。这两种暂停原因可同时存在。
+Client 默认每 2 秒发送心跳，Host 以 6 秒和 10 秒作为可疑与掉线阈值。对局中确认玩家掉线后暂停，冻结 Host 计时，包括隐藏计时。所有玩家重连后解除断线暂停。微信和模拟器中，运行 Host 的房主设备切后台会额外触发暂停，回到前台后仍需手动点「继续游戏」。
 
 ## 10. 游戏插件与权威运行时
 

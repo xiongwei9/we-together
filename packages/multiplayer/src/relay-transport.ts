@@ -1,13 +1,15 @@
 import type { Clock, Unsubscribe } from '@we/platform';
 import type { Endpoint, Packet, Transport } from './transport';
+import { parseRelayControl } from './protocol';
 
 /**
  * 联网模式的中继 Transport：经 WebSocket 连接中继服务器（apps/server）。
- * 服务器为每条连接分配 6 位编号，只按编号转发数据包，不解析内容；房主的编号即房间号。
+ * 中继以 6 位编号标识连接；服务端房间入口使用独立的连接编号和房间号。
  * 与 UDP 相同的语义：send 只表示交给网络，丢包由可靠层重发；未连接时直接丢弃。
  *
  * 线格式（与 apps/server 一致）：
  * - 服务器 → 客户端文本帧：`{"type":"welcome","id":"123456","token":"…"}`
+ * - 托管房间不存在：`{"type":"room-unavailable","roomCode":"123456"}`
  * - 二进制帧：`[1 字节编号长度][编号 ASCII][数据]`；客户端发出时为目标编号，收到时为来源编号
  * - 断线重连：`<url>?id=<原编号>&token=<令牌>`，在服务器保留期内可找回原编号
  */
@@ -45,18 +47,6 @@ function decodeRelayFrame(frame: Uint8Array): { peer: string; payload: Uint8Arra
   return { peer, payload: frame.slice(1 + len) };
 }
 
-function parseWelcome(text: string): { id: string; token: string } | null {
-  try {
-    const m = JSON.parse(text) as { type?: unknown; id?: unknown; token?: unknown };
-    if (m.type === 'welcome' && typeof m.id === 'string' && /^\w{1,32}$/.test(m.id) && typeof m.token === 'string' && m.token.length <= 128) {
-      return { id: m.id, token: m.token };
-    }
-  } catch {
-    /* 非控制帧 */
-  }
-  return null;
-}
-
 export function createRelayTransport(options: {
   url: string;
   connect: RelayConnect;
@@ -72,6 +62,7 @@ export function createRelayTransport(options: {
   const maxRetryMs = options.maxRetryMs ?? 5000;
   const packetHandlers = new Set<(p: Packet) => void>();
   const errorHandlers = new Set<(e: Error) => void>();
+  const unavailableHandlers = new Set<(endpoint: Endpoint) => void>();
   let socket: RelaySocket | null = null;
   let open = false;
   let identity: { id: string; token: string } | null = null;
@@ -97,13 +88,16 @@ export function createRelayTransport(options: {
         open: () => undefined,
         message(data) {
           if (typeof data === 'string') {
-            const welcome = parseWelcome(data);
-            if (welcome && !settled) {
+            const control = parseRelayControl(data);
+            if (control?.type === 'welcome' && !settled) {
               settled = true;
               cancelTimeout();
               socket = s;
               open = true;
-              resolve(welcome);
+              resolve(control);
+            } else if (control?.type === 'room-unavailable' && socket === s && open) {
+              const endpoint: Endpoint = { kind: 'relay', peer: control.roomCode };
+              unavailableHandlers.forEach((handler) => handler(endpoint));
             }
             return;
           }
@@ -136,7 +130,7 @@ export function createRelayTransport(options: {
       openSocket().then(
         (next) => {
           retryDelay = retryMs;
-          if (before && next.id !== before) emitError(new Error('联网连接已重置，房间号已变化'));
+          if (before && next.id !== before) emitError(new Error('联网连接已重置，请重新连接房间'));
           identity = next;
         },
         () => {
@@ -189,6 +183,10 @@ export function createRelayTransport(options: {
     onError(handler) {
       errorHandlers.add(handler);
       return () => errorHandlers.delete(handler);
+    },
+    onEndpointUnavailable(handler) {
+      unavailableHandlers.add(handler);
+      return () => unavailableHandlers.delete(handler);
     },
   };
 }

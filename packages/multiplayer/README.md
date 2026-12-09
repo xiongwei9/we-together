@@ -7,7 +7,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | [transport.ts](src/transport.ts) | `Transport`、`Endpoint`、`defaultAddressCodec`，支持 UDP、内存网络与中继地址 |
-| [relay-transport.ts](src/relay-transport.ts) | `createRelayTransport`，通过注入的 `RelayConnect` 连接 WebSocket 中继 |
+| [relay-transport.ts](src/relay-transport.ts) | `createRelayTransport`，通过注入的 `RelayConnect` 连接 Web 房间服务或中继 |
 | [reliable.ts](src/reliable.ts) | `createReliableNode` 和模拟器读取包头用的 `describeDatagram` |
 | [device-net.ts](src/device-net.ts)、[discovery.ts](src/discovery.ts) | `createDeviceNet` 路由 Host、Client 与本机 loopback；`createRoomBrowser` 搜索局域网房间 |
 | [host.ts](src/host.ts)、[client.ts](src/client.ts) | `createHostAuthority` 管理权威房间；`createPlayerClient` 维护玩家状态、恢复凭证和命令状态 |

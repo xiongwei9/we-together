@@ -96,6 +96,21 @@ describe('可选房间密码', () => {
     expect(host.inspect().room.players).toHaveLength(2);
   });
 
+  it('一分钟内密码错误过多时暂时拒绝加入，窗口过后恢复', async () => {
+    const world = createHeadlessWorld({ seed: 37 });
+    const h = await world.createDevice('h1');
+    await world.createHost(h, werewolfRules, { password: '8866' });
+    const p = await world.createDevice('p');
+    for (let i = 0; i < 5; i++) {
+      expect(await join(world, p, h, `000${i}`)).toBe(false);
+      expect(p.client.getState().error).toBe('BAD_PASSWORD');
+    }
+    expect(await join(world, p, h, '8866')).toBe(false);
+    expect(p.client.getState().error).toBe('TOO_MANY_ATTEMPTS');
+    await world.run(60_000, 1000);
+    expect(await join(world, p, h, '8866')).toBe(true);
+  });
+
   it('未设密码：任何同网玩家都可加入（客户端误填密码也不影响）', async () => {
     const world = createHeadlessWorld({ seed: 36 });
     const h = await world.createDevice('h1');
@@ -103,5 +118,28 @@ describe('可选房间密码', () => {
     expect(host.password).toBeNull();
     const p = await world.createDevice('p');
     expect(await join(world, p, h, 'whatever')).toBe(true);
+  });
+});
+
+describe('会话恢复', () => {
+  it('局域网 Host 收到其他房间的恢复请求时明确拒绝，客户端清除恢复记录', async () => {
+    const world = createHeadlessWorld({ seed: 38 });
+    const h = await world.createDevice('h1');
+    await world.createHost(h, werewolfRules);
+    const p = await world.createDevice('p');
+    const joined = p.client.join({ link: p.net.remote(h.endpoint), hostAddress: 'h1', password: '', nickname: p.nodeId });
+    await world.run(1000);
+    expect(await joined).toBe(true);
+    const saved = (await p.client.loadSavedSession())!;
+    expect(saved).not.toBeNull();
+    const q = await world.createDevice('q');
+    await q.storage.set('session', JSON.stringify({ ...saved, roomId: 'r-previous' }));
+    const resumed = q.client.resume({ ...saved, roomId: 'r-previous' });
+    await world.run(1000);
+    expect(await resumed).toBe(false);
+    expect(q.client.getState().error).toBe('BAD_CREDENTIAL');
+    expect(await q.storage.get('session')).toBeNull();
+    // 原会话不受影响
+    expect(p.client.getState().phase).toBe('in-room');
   });
 });

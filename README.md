@@ -1,6 +1,6 @@
 # we-together
 
-多人小游戏框架，内置[狼人杀（6／9 人）](games/werewolf/README.md)和[失落的城市（双人）](games/lost-cities/README.md)。微信小游戏、Web 客户端和 PC 模拟器共享规则、联机协议与 Canvas 界面。房主设备负责游戏结算。
+多人小游戏框架，内置[狼人杀（6／9 人）](games/werewolf/README.md)和[失落的城市（双人）](games/lost-cities/README.md)。微信小游戏、Web 客户端和 PC 模拟器共享规则、联机协议与 Canvas 界面。Web 对局由服务端结算，微信局域网与模拟器由房主设备结算。
 
 ## 快速开始
 
@@ -15,7 +15,7 @@ pnpm install
 | [PC 模拟器](apps/simulator/README.md) | `pnpm dev:simulator` | 打开 `http://localhost:5173`，在同一页操作多个玩家。默认使用虚拟局域网，选「联网」时需启动中继。 |
 | [Web 客户端](apps/web/README.md) | `pnpm dev:server` 和 `pnpm dev:web` | 分别在两个终端运行，打开 `http://localhost:5174`，局域网内其他设备访问 `http://<本机 IP>:5174`。房主分享 6 位房间号，其他玩家凭房间号加入。 |
 | [微信小游戏](apps/wechat/README.md) | `pnpm build:wechat` | 将 `dist/wechat` 导入微信开发者工具。同一 Wi-Fi 下通过局域网房间列表加入。 |
-| [联网中继](apps/server/README.md) | `pnpm dev:server` | 为 Web 客户端和模拟器联网模式提供 WebSocket 中继，默认端口为 8787。 |
+| [联网服务](apps/server/README.md) | `pnpm dev:server` | 托管 Web 对局，为模拟器联网模式提供 WebSocket 中继，默认端口为 8787。 |
 
 首次联调可从 PC 模拟器开始。选择实例数和游戏，然后点「一键开房+加入」→「全员准备」→「开始」。完整操作见[模拟器说明](apps/simulator/README.md#操作流程)。
 

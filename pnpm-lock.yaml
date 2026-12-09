@@ -41,6 +41,15 @@ importers:
       '@fastify/websocket':
         specifier: ^11.3.7
         version: 11.3.7
+      '@we/lost-cities':
+        specifier: workspace:*
+        version: link:../../games/lost-cities
+      '@we/multiplayer':
+        specifier: workspace:*
+        version: link:../../packages/multiplayer
+      '@we/werewolf':
+        specifier: workspace:*
+        version: link:../../games/werewolf
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -54,18 +63,15 @@ importers:
       '@we/game-app':
         specifier: workspace:*
         version: link:../../packages/game-app
-      '@we/lost-cities':
-        specifier: workspace:*
-        version: link:../../games/lost-cities
-      '@we/multiplayer':
-        specifier: workspace:*
-        version: link:../../packages/multiplayer
       '@we/platform':
         specifier: workspace:*
         version: link:../../packages/platform
       '@we/testing':
         specifier: workspace:*
         version: link:../../packages/testing
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       tsx:
         specifier: ^4.23.15
         version: 4.23.15

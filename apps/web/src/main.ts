@@ -3,15 +3,16 @@ import { lostCitiesGame } from '@we/lost-cities';
 import { createRelayTransport } from '@we/multiplayer';
 import { connectBrowserWebSocket, createFrameScheduler, createLocalStorage, createRealClock, createWebPlatform, createWebRandom } from '@we/platform/web';
 import { werewolfGame } from '@we/werewolf';
+import { createHostedRoomApi } from './rooms';
 import './style.css';
 
 /**
  * Web 客户端入口（真实玩家使用）：创建一次实例。
- * 浏览器无法使用局域网 UDP，只支持联网模式（经 apps/server 中继，凭房间号加入）。不包含 Inspector / Debug Port。
+ * 浏览器通过 apps/server 托管房间，凭房间号加入。不包含 Inspector / Debug Port。
  */
 
-/** 中继服务器地址：默认与页面同源的 /relay（开发时由 Vite 代理，生产由反向代理转发）；可用 VITE_RELAY_URL 覆盖 */
-const RELAY_URL = (import.meta.env.VITE_RELAY_URL as string | undefined) ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/relay`;
+const gameUrl = new URL((import.meta.env.VITE_GAME_URL as string | undefined) ?? '/game', location.href);
+gameUrl.protocol = gameUrl.protocol === 'https:' || gameUrl.protocol === 'wss:' ? 'wss:' : 'ws:';
 
 /** 读取刘海屏 / 底部手势条的安全区（CSS env），并保留最小边距 */
 function readSafeArea(): { top: number; right: number; bottom: number; left: number } {
@@ -43,7 +44,8 @@ const instance = createGameInstance({
     frames: createFrameScheduler(),
   }),
   network: 'online',
-  transport: createRelayTransport({ url: RELAY_URL, connect: connectBrowserWebSocket, clock }),
+  transport: createRelayTransport({ url: gameUrl.href, connect: connectBrowserWebSocket, clock }),
+  createHostedRoom: createHostedRoomApi(gameUrl),
   games: [werewolfGame, lostCitiesGame],
 });
 

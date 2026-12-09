@@ -27,6 +27,7 @@ export interface AppModel {
   saved: SavedSession | null;
   client: ClientState;
   hostInfo: { address: string | null; password: string | null } | null;
+  hostedRooms: boolean;
   /** 正在等待的文本输入（标题与提示），用于在画面顶部显示 */
   inputting: { title: string; hint: string | null } | null;
 }
@@ -98,12 +99,12 @@ function aboutLink(a: AppActions): UINode {
   return row({ justify: 'center' }, [button('关于与隐私', { onPress: a.openAbout, variant: 'ghost', height: 28, size: 12 })]);
 }
 
-/** 未结束房间的恢复入口（app 首页与游戏首页共用） */
+/** 已保存的房间会话恢复入口（app 首页与游戏首页共用） */
 function savedCard(m: AppModel, a: AppActions, busy: boolean): UINode | null {
   if (!m.saved) return null;
   return card(
     [
-      text(`发现未结束的房间（${m.saved.hostAddress}）`, { size: 14, color: theme.muted }),
+      text(`上次的房间（${m.saved.hostAddress}）`, { size: 14, color: theme.muted }),
       row({ gap: 10 }, [
         button('恢复连接', { onPress: busy ? undefined : a.resumeSaved, flex: 1 }),
         button('放弃', { onPress: a.discardSaved, variant: 'secondary', width: 90 }),
@@ -231,12 +232,14 @@ export function renderManualJoin(m: AppModel, a: AppActions, safe: { top: number
   ]);
 }
 
-function linkBanner(c: ClientState, a: AppActions): UINode | null {
+function linkBanner(m: AppModel, a: AppActions): UINode | null {
+  const c = m.client;
   if (c.link === 'ok') return null;
+  const peer = m.hostedRooms ? '服务器' : '房主';
   if (c.link === 'suspect')
-    return row({ bg: '#4a3a12', radius: 10, padding: 10 }, [text('网络不稳定，正在等待房主响应…', { size: 14, color: theme.primary })]);
+    return row({ bg: '#4a3a12', radius: 10, padding: 10 }, [text(`网络不稳定，正在等待${peer}响应…`, { size: 14, color: theme.primary })]);
   return column({ bg: '#4a1d1b', radius: 10, padding: 12, gap: 8 }, [
-    text(c.error ? `与房主失去连接（${errorText(c.error)}）` : '与房主失去连接', { size: 15, color: '#ffb4ae' }),
+    text(c.error ? `与${peer}失去连接（${errorText(c.error)}）` : `与${peer}失去连接`, { size: 15, color: '#ffb4ae' }),
     row({ gap: 10 }, [
       button('重新连接', { onPress: a.reconnect, flex: 1, height: 40, size: 15 }),
       button('离开', { onPress: a.leaveRoom, variant: 'secondary', width: 80, height: 40, size: 15 }),
@@ -283,11 +286,11 @@ export function renderLobby(m: AppModel, a: AppActions, safe: { top: number; bot
   for (let i = 0; i < seats.length; i += 3) {
     grid.push(row({ gap: 8 }, [0, 1, 2].map((k) => (i + k < seats.length ? seatTile(seats[i + k]!, i + k + 1, seats[i + k]?.playerId === c.playerId) : spacer(1)))));
   }
-  // 联网房间：房主的中继编号即房间号，所有人都显示以便转告
+  // 联网房间：显示 6 位房间号（托管房间号或房主的中继编号），所有人都显示以便转告
   const roomCode = c.hostAddress && ROOM_CODE.test(c.hostAddress) ? c.hostAddress : null;
   return screen('lobby', safe, [
     header(gameTitleOf(m, room.gameId), `${roomCode ? `联网房间号 ${roomCode}` : `房间 ${room.roomId.slice(-6)}`} · ${room.players.length}/${room.capacity.max} 人`),
-    linkBanner(c, a),
+    linkBanner(m, a),
     m.hostInfo
       ? card(
           [
@@ -346,7 +349,7 @@ export function renderRules(m: AppModel, a: AppActions, safe: { top: number; bot
   };
   return screen('rules', safe, [
     header('房间规则', isHost ? '点击任一项切换；开局后规则锁定' : '由房主设置，开局后锁定'),
-    linkBanner(m.client, a),
+    linkBanner(m, a),
     list(room.rules, (r) =>
       pressable(
         row({ height: 52, bg: theme.surface, radius: 10, padding: [0, 14, 0, 14], gap: 10, borderColor: theme.border, borderWidth: 1 }, [
@@ -368,6 +371,7 @@ export function renderClosed(m: AppModel, a: AppActions, safe: { top: number; bo
     'host-left': '房主已离开',
     'host-closed': '房主解散了房间',
     'host-disposed': '房主设备已退出',
+    'room-expired': '房间长时间无人连接，已关闭',
   };
   return screen('closed', safe, [
     spacer(1),
@@ -389,7 +393,9 @@ export function renderAbout(m: AppModel, a: AppActions, safe: { top: number; bot
     section('隐私说明', [
       '无需注册或登录，不收集手机号、位置、通讯录、相册等个人信息。',
       '昵称从预设词库随机生成，不能自由输入；仅保存在本机，加入房间时显示给同房间玩家。',
-      online
+      m.hostedRooms
+        ? '联网服务器在运行内存中保存房间和对局，用于校验操作、结算和恢复连接。房间关闭或服务器重启时清除。'
+        : online
         ? '对局数据经联网服务器转发给同房间玩家；服务器只做转发，不解析、不保存对局内容。'
         : '对局数据只在同一 Wi-Fi 下的设备之间直接传输，不经过服务器；为建立连接会读取本机局域网 IP 地址。',
       '本机仅保存昵称和未结束房间的恢复信息，删除本游戏的本地数据即可清除。',
@@ -411,7 +417,7 @@ export function wrapGame(game: UINode, m: AppModel, a: AppActions, room: RoomVie
   const c = m.client;
   const paused = c.snapshot?.paused ?? null;
   const isHost = room.hostId === c.playerId;
-  const banner = linkBanner(c, a);
+  const banner = linkBanner(m, a);
   let pauseModal: UINode | null = null;
   if (paused && room.status === 'playing') {
     const names = paused.disconnected

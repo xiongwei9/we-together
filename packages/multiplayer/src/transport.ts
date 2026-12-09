@@ -2,7 +2,7 @@ import type { Unsubscribe } from '@we/platform';
 
 /**
  * 物理地址（设计 §8.1）：初次 JOIN 还没有逻辑 peerId。
- * relay：联网模式下中继服务器分配的 6 位编号；房主的编号即房间号
+ * relay：联网模式下由服务器分配的连接编号或 6 位托管房间号
  */
 export type Endpoint =
   | { kind: 'udp'; host: string; port: number }
@@ -26,6 +26,8 @@ export interface Transport {
   broadcast(bytes: Uint8Array): Promise<void>;
   onPacket(handler: (packet: Packet) => void): Unsubscribe;
   onError(handler: (error: Error) => void): Unsubscribe;
+  /** 服务端明确确认目标房间不存在。传输超时不触发此通知。 */
+  onEndpointUnavailable?(handler: (endpoint: Endpoint) => void): Unsubscribe;
 }
 
 export function endpointKey(e: Endpoint): string {
@@ -33,7 +35,7 @@ export function endpointKey(e: Endpoint): string {
   return e.kind === 'udp' ? `udp:${e.host}:${e.port}` : `mem:${e.networkId}/${e.nodeId}`;
 }
 
-/** 联网房间号：中继服务器分配的 6 位数字 */
+/** 联网房间号由服务器分配，为 6 位数字。 */
 export const ROOM_CODE = /^\d{6}$/;
 
 export interface AddressCodec {

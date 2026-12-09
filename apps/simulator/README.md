@@ -12,7 +12,7 @@
 ## 联机选项
 
 - **局域网（微信版）**使用 [VirtualNetwork](../../packages/testing/README.md)。支持广播发现、网络预设、单节点断网和单向故障，Packet Inspector 可按实例、类型和投递结果筛选。手动加入支持 `mem:<networkId>/<nodeId>`，也可输入当前虚拟网络的节点简写，如 `p1`。
-- **联网（Web 版）**需要先启动[中继](../server/README.md)。每个实例通过独立 WebSocket 连接中继，凭 6 位房间号加入。默认 `ws://<页面主机名>:8787/relay`，可用 `VITE_RELAY_URL` 覆盖。联网的转发计数见中继的 `/health`，故障注入和 Packet Inspector 适用于虚拟局域网。
+- **联网**需要先启动[中继](../server/README.md)。每个实例通过独立 WebSocket 连接中继，凭 6 位房间号加入模拟器房间。默认 `ws://<页面主机名>:8787/relay`，可用 `VITE_RELAY_URL` 覆盖。联网的转发计数见中继的 `/health`，故障注入和 Packet Inspector 适用于虚拟局域网。
 
 ## 实例工具与源码
 

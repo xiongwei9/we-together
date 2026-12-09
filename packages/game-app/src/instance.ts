@@ -21,6 +21,8 @@ import {
   type ReliableNode,
   type RoomAction,
   type RoomBrowser,
+  type RoomCreation,
+  type SavedSession,
   type Transport,
 } from '@we/multiplayer';
 import type { GamePluginDefinition, GameSceneContext } from './contract';
@@ -53,11 +55,13 @@ interface GameInstanceOptions {
   /**
    * 联机方式由入口决定，app 内不可切换（默认局域网）：
    * - lan：局域网（微信 UDP / 模拟器内存网络），广播发现房间
-   * - online：联网（中继服务器，Web 无法使用局域网），房主的中继编号即 6 位房间号
+   * - online：联网，凭 6 位房间号加入服务端托管房间或中继房间
    */
   network?: 'lan' | 'online';
   /** 与 network 对应的 Transport：局域网 UDP / 内存网络，或 createRelayTransport */
   transport: Transport;
+  /** Web：由服务端创建房间并返回房主的恢复会话。 */
+  createHostedRoom?: (creation: RoomCreation) => Promise<SavedSession>;
   /**
    * 已注册的游戏。多于一个时启动进入 app 首页（主题 + 游戏选择），选择游戏后进入该游戏的首页；
    * 只有一个时直接进入该游戏的首页
@@ -145,6 +149,11 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
   const { transport } = options;
   const network = options.network ?? 'lan';
   const online = network === 'online';
+  const createHostedRoom = options.createHostedRoom;
+  // 服务端只按规则选项开房，不接受客户端传入的完整配置
+  if (createHostedRoom && options.gameConfigs) throw new Error('gameConfigs is not supported with createHostedRoom');
+  // 托管房间与本机 Host 的恢复记录格式不同，分开存储
+  const sessionKey = createHostedRoom ? 'hosted-room-session' : 'session';
   const codec = options.address ?? defaultAddressCodec;
   const games = options.games;
   if (!games.length) throw new Error('at least one game must be registered');
@@ -203,6 +212,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     nickname: options.defaultNickname && isAllowedNickname(options.defaultNickname) ? options.defaultNickname : '',
     route: multiGame ? 'apps' : 'home',
     network,
+    hostedRooms: createHostedRoom !== undefined,
     form: { address: '', password: '' },
     showRules: false,
     rooms: [],
@@ -268,10 +278,24 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
       if (input === null) return false;
       password = input;
     }
-    // 联网房间：房主的中继编号即房间号
     if (online && !(await ensureOnline())) return false;
-    const address = endpoint ? codec.format(endpoint) : null;
     const game = selected;
+    if (createHostedRoom) {
+      patch({ busy: '正在创建房间…' });
+      try {
+        const saved = await createHostedRoom({ gameId: game.rules.id, nickname: nick, password: password.trim(), rules: opts.rules ?? {} });
+        const ok = await client.resume(saved);
+        patch({ busy: null, showRules: ok, saved: ok ? null : await client.loadSavedSession() });
+        if (!ok) ui?.toast(`创建失败：${errorText(client.getState().error)}`);
+        return ok;
+      } catch (e) {
+        patch({ busy: null });
+        ui?.toast(`创建失败：${errorText(e instanceof Error ? e.message : String(e))}`);
+        return false;
+      }
+    }
+    // 由本机运行 Host 时，中继连接的编号即房间号。
+    const address = endpoint ? codec.format(endpoint) : null;
     let config: unknown = options.gameConfigs?.[game.rules.id] ?? game.rules.defaultConfig;
     for (const [key, value] of Object.entries(opts.rules ?? {})) {
       config = game.rules.setRuleOption(config, key, value);
@@ -338,7 +362,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     const ok = await client.join({ link: net.remote(ep), hostAddress: codec.format(ep), password, nickname: nick, seat: options.seatHint, gameId });
     if (ok) {
       stopSearch();
-      patch({ route: 'home' });
+      patch({ route: 'home', saved: null });
     }
     return ok;
   };
@@ -381,12 +405,13 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
   }
 
   const resumeSaved = async (): Promise<boolean> => {
-    if (!client || !model.saved) return false;
+    if (!client || !model.saved || model.busy) return false;
     if (online && !(await ensureOnline())) return false;
     patch({ busy: '正在恢复连接…' });
     const ok = await client.resume(model.saved);
-    patch({ busy: null, saved: ok ? null : await client.loadSavedSession() });
-    if (!ok) ui?.toast(`恢复失败：${errorText(client.getState().error)}`);
+    const error = client.getState().error;
+    patch({ busy: null, saved: ok || error === 'ROOM_NOT_FOUND' ? null : await client.loadSavedSession() });
+    if (!ok) ui?.toast(`恢复失败：${errorText(error)}`);
     return ok;
   };
 
@@ -482,7 +507,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
     submitManualJoin: () => void joinRoom(model.form.address, model.form.password),
     resumeSaved: () => void resumeSaved(),
     discardSaved: () => {
-      platform.storage.remove('session').catch(() => undefined);
+      platform.storage.remove(sessionKey).catch(() => undefined);
       patch({ saved: null });
     },
     setReady: actions.setReady,
@@ -628,6 +653,8 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
       if (savedNick && isAllowedNickname(savedNick) && !model.nickname) model.nickname = savedNick;
       // 首次启动：从昵称池随机分配并保存，之后保持不变
       if (!model.nickname) setNickname(await pickNickname(platform.random));
+      // 旧版 Web 由房主浏览器运行 Host，其恢复记录已无法使用
+      if (createHostedRoom) await platform.storage.remove('session').catch(() => undefined);
       try {
         ids = await createIdFactory(platform.random);
         // 联网在第一次开房 / 加入时才连接（ensureOnline）
@@ -639,7 +666,13 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
       if (disposed) return;
       reliable = createReliableNode({ transport, clock: platform.clock, nextMessageId: () => ids!.next('m') });
       net = createDeviceNet({ reliable, clock: platform.clock });
-      client = createPlayerClient({ net, clock: platform.clock, ids, storage: platform.storage, gameId: selected.rules.id });
+      client = createPlayerClient({
+        net, clock: platform.clock, ids, storage: platform.storage, gameId: selected.rules.id, sessionKey,
+        ...(createHostedRoom ? { onAnnounce: (text) => platform.audio.announce(text) } : {}),
+      });
+      if (createHostedRoom && transport.onEndpointUnavailable) {
+        offs.push(transport.onEndpointUnavailable((address) => client?.roomUnavailable(address)));
+      }
       // 局域网：多个游戏时广播搜索所有游戏的房间，加入页只列出当前游戏的。联网没有房间发现，凭房间号加入
       if (!online) {
         const b = createRoomBrowser({ net, clock: platform.clock, ids, gameId: multiGame ? undefined : selected.rules.id });
@@ -656,7 +689,12 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
             selected = roomGame;
             model.selectedGame = roomGame.rules.id;
           }
-          if (prev.phase !== 'closed' && s.phase === 'closed') disposeHost();
+          if (createHostedRoom) {
+            // 房主不运行 Host，无需保持常亮；只用于展示房间号和密码
+            const owner = s.phase === 'in-room' && s.room?.hostId === s.playerId;
+            model.hostInfo = owner ? { address: s.hostAddress, password: s.ownerPassword || null } : null;
+            if (s.phase === 'closed') model.saved = null;
+          } else if (prev.phase !== 'closed' && s.phase === 'closed') disposeHost();
           const last = s.commands[s.commands.length - 1];
           const prevLast = prev.commands.find((c) => c.commandId === last?.commandId);
           if (last && prevLast?.status === 'pending' && (last.status === 'rejected' || last.status === 'failed')) {
@@ -679,7 +717,7 @@ export function createGameInstance(options: GameInstanceOptions): GameInstance {
       started,
       bootError: model.bootError,
       endpoint,
-      isHost: host !== null,
+      isHost: host !== null || (createHostedRoom !== undefined && model.hostInfo !== null),
       hostInfo: model.hostInfo,
       network: model.network,
       rooms: model.rooms,

@@ -25,6 +25,8 @@ export interface HubOptions {
   rateBurst: number;
   /** 测试注入：编号与令牌生成 */
   newId?: () => string;
+  /** 服务端房间入口只把数据报交给房间，房间不存在时返回 false */
+  onRoomDatagram?(roomCode: string, from: string, payload: Uint8Array): boolean;
 }
 
 interface Peer {
@@ -48,6 +50,8 @@ export interface RelayHub {
   /** 新连接；claim 为重连时的原编号与令牌。返回 null 表示人数已满 */
   connect(socket: PeerSocket, claim?: { id: string; token: string }): { id: string; token: string } | null;
   receive(id: string, frame: Uint8Array): void;
+  owns(id: string, socket: PeerSocket): boolean;
+  sendFromRoom(roomCode: string, to: string, payload: Uint8Array): void;
   disconnect(id: string, socket: PeerSocket): void;
   /** 清理过期的保留编号 */
   sweep(): void;
@@ -77,6 +81,7 @@ function decodeTarget(frame: Uint8Array): { peer: string; payload: Uint8Array } 
 export function createRelayHub(options: HubOptions): RelayHub {
   const peers = new Map<string, Peer>();
   const newId = options.newId ?? defaultId;
+  const claimPattern = options.onRoomDatagram ? /^[a-f0-9]{32}$/ : ID_PATTERN;
   let forwarded = 0;
   let dropped = 0;
 
@@ -108,7 +113,7 @@ export function createRelayHub(options: HubOptions): RelayHub {
   return {
     connect(socket, claim) {
       const now = options.now();
-      const old = claim && ID_PATTERN.test(claim.id) ? peers.get(claim.id) : undefined;
+      const old = claim && claimPattern.test(claim.id) ? peers.get(claim.id) : undefined;
       if (old && old.token === claim!.token && !expired(old)) {
         // 重连找回原编号；若旧连接仍挂着（半开），替换它
         const prev = old.socket;
@@ -134,6 +139,12 @@ export function createRelayHub(options: HubOptions): RelayHub {
         return;
       }
       const target = decodeTarget(frame);
+      if (target && options.onRoomDatagram) {
+        if (!options.onRoomDatagram(target.peer, id, target.payload)) {
+          from.socket.sendText(JSON.stringify({ type: 'room-unavailable', roomCode: target.peer }));
+        }
+        return;
+      }
       const to = target ? peers.get(target.peer) : undefined;
       // 与 UDP 相同：目标不存在或离线时静默丢弃，由可靠层重发
       if (!target || !to?.socket) {
@@ -142,6 +153,10 @@ export function createRelayHub(options: HubOptions): RelayHub {
       }
       to.socket.sendBinary(encodeFrame(id, target.payload));
       forwarded++;
+    },
+    owns: (id, socket) => peers.get(id)?.socket === socket,
+    sendFromRoom(roomCode, to, payload) {
+      peers.get(to)?.socket?.sendBinary(encodeFrame(roomCode, payload));
     },
     disconnect(id, socket) {
       const p = peers.get(id);

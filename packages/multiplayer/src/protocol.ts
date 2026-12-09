@@ -1,11 +1,19 @@
 /** 统一消息模型（设计 §8.3）与运行时 schema 校验 */
 
 import type { RuleOption } from './contract';
+import { ROOM_CODE } from './transport';
 
 export const PROTOCOL_VERSION = 1;
 
 /** 房间密码：可选的入房口令，仅做访问控制，不作为加密密钥 */
 export const MAX_PASSWORD = 16;
+
+export interface RoomCreation {
+  gameId: string;
+  nickname: string;
+  password: string;
+  rules: Readonly<Record<string, string>>;
+}
 
 export type RoomStatus = 'lobby' | 'playing' | 'finished' | 'closed';
 
@@ -101,12 +109,13 @@ export type HostMessage =
   | { type: 'ROOM_INFO'; payload: RoomAdvert }
   | { type: 'JOIN_ACCEPT'; payload: { requestId: string; playerId: string; credential: string; sessionEpoch: string; room: RoomView } }
   | { type: 'JOIN_REJECT'; payload: { requestId: string; code: string } }
-  | { type: 'RESUME_ACCEPT'; payload: { requestId: string; playerId: string; sessionEpoch: string; room: RoomView } }
+  | { type: 'RESUME_ACCEPT'; payload: { requestId: string; playerId: string; sessionEpoch: string; room: RoomView; ownerPassword?: string } }
   | { type: 'RESUME_REJECT'; payload: { requestId: string; code: string } }
   | { type: 'SESSION_REJECT'; payload: { code: string; epoch: string } }
   | { type: 'ROOM_SNAPSHOT'; payload: { room: RoomView } }
   | { type: 'COMMAND_RESULT'; payload: { commandId: string; ok: boolean; code?: string } }
   | { type: 'PLAYER_SNAPSHOT'; payload: PlayerSnapshot }
+  | { type: 'ANNOUNCEMENT'; payload: { text: string } }
   | { type: 'PONG'; payload: { t: number } }
   | { type: 'ROOM_CLOSED'; payload: { reason: string } };
 
@@ -121,6 +130,33 @@ const isStr = (v: unknown, max = 128): v is string => typeof v === 'string' && v
 const isId = (v: unknown): v is string => isStr(v, 64) && /^[\w-]+$/.test(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+
+type RelayControl =
+  | { type: 'welcome'; id: string; token: string }
+  | { type: 'room-unavailable'; roomCode: string };
+
+export function parseRelayControl(text: string): RelayControl | null {
+  try {
+    const raw: unknown = JSON.parse(text);
+    if (!isObj(raw)) return null;
+    if (raw.type === 'welcome' && isStr(raw.id, 32) && /^\w+$/.test(raw.id) && isStr(raw.token)) {
+      return { type: raw.type, id: raw.id, token: raw.token };
+    }
+    if (raw.type === 'room-unavailable' && isStr(raw.roomCode, 6) && ROOM_CODE.test(raw.roomCode)) {
+      return { type: raw.type, roomCode: raw.roomCode };
+    }
+  } catch {
+    /* 非控制帧 */
+  }
+  return null;
+}
+
+export function parseRoomCreation(raw: unknown): RoomCreation | null {
+  if (!isObj(raw) || !isId(raw.gameId) || !isStr(raw.nickname, 64) || !sanitizeNickname(raw.nickname) || !isStr(raw.password, MAX_PASSWORD) || !isObj(raw.rules)) return null;
+  const rules = Object.entries(raw.rules);
+  if (rules.some(([key, value]) => !isStr(key, 32) || !isStr(value, 32))) return null;
+  return { gameId: raw.gameId, nickname: raw.nickname, password: raw.password, rules: raw.rules as Record<string, string> };
+}
 
 function parseEnvelopeBase(raw: unknown): Envelope | null {
   if (!isObj(raw) || raw.v !== PROTOCOL_VERSION) return null;
@@ -208,7 +244,7 @@ export function parseHostEnvelope(raw: unknown): HostEnvelope | null {
         ? (env as HostEnvelope)
         : null;
     case 'RESUME_ACCEPT':
-      return isId(p.requestId) && isId(p.playerId) && isStr(p.sessionEpoch) && isRoomView(p.room) ? (env as HostEnvelope) : null;
+      return isId(p.requestId) && isId(p.playerId) && isStr(p.sessionEpoch) && isRoomView(p.room) && (p.ownerPassword === undefined || isStr(p.ownerPassword, MAX_PASSWORD)) ? (env as HostEnvelope) : null;
     case 'JOIN_REJECT':
     case 'RESUME_REJECT':
       return isId(p.requestId) && isStr(p.code) ? (env as HostEnvelope) : null;
@@ -222,6 +258,8 @@ export function parseHostEnvelope(raw: unknown): HostEnvelope | null {
       return isId(p.matchId) && isNum(p.version) && isStr(p.phaseId) && 'view' in p ? (env as HostEnvelope) : null;
     case 'PONG':
       return isNum(p.t) ? (env as HostEnvelope) : null;
+    case 'ANNOUNCEMENT':
+      return isStr(p.text, 256) ? (env as HostEnvelope) : null;
     case 'ROOM_CLOSED':
       return isStr(p.reason) ? (env as HostEnvelope) : null;
     default:
@@ -239,6 +277,7 @@ const HOST_TYPES = new Set([
   'ROOM_SNAPSHOT',
   'COMMAND_RESULT',
   'PLAYER_SNAPSHOT',
+  'ANNOUNCEMENT',
   'PONG',
   'ROOM_CLOSED',
 ]);
@@ -259,12 +298,17 @@ export function sanitizeNickname(raw: string): string {
 /** 错误码 → 用户可读文本 */
 export const ERROR_TEXT: Record<string, string> = {
   ROOM_FULL: '房间已满',
+  SERVER_FULL: '服务器房间已满，请稍后再试',
+  SERVER_UNAVAILABLE: '服务器暂不可用，请稍后再试',
+  RATE_LIMITED: '操作太频繁，请稍后再试',
   BAD_PASSWORD: '房间密码错误',
+  TOO_MANY_ATTEMPTS: '密码错误次数过多，请稍后再试',
   GAME_IN_PROGRESS: '游戏已开始，不能加入新成员',
   PROTOCOL: '版本不兼容',
   WRONG_GAME: '游戏类型不一致',
   BAD_NICKNAME: '昵称不合法',
   ROOM_CLOSED: '房间已关闭',
+  ROOM_NOT_FOUND: '房间已失效，请重新开房或加入其他房间',
   BAD_CREDENTIAL: '恢复凭证无效',
   UNKNOWN_SESSION: '会话已失效，请重新加入',
   NOT_HOST: '只有房主可以操作',

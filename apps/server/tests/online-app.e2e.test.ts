@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { createGameInstance, type GameInstance } from '@we/game-app';
+import { createGameInstance, type GameInstance, type GamePluginDefinition } from '@we/game-app';
 import { lostCitiesGame } from '@we/lost-cities';
 import type { LostCitiesPlayerView } from '@we/lost-cities/rules';
 import { createRelayTransport, type RelayConnect } from '@we/multiplayer';
 import type { Clock } from '@we/platform';
 import { createSeededRandom, createSeededRng } from '@we/testing';
+import { werewolfGame } from '@we/werewolf';
+import type { WerewolfPlayerView } from '@we/werewolf/rules';
 import { createFakePlatform, type FakePlatform } from '../../../tests/fake-platform';
-import { buildServer } from '../src/server.js';
+import { createHostedRoomApi } from '../../web/src/rooms';
+import { buildServer, type ServerOptions } from '../src/server.js';
 
 /** 联网需要真实 I/O：使用真实时钟 */
 const clock: Clock = {
@@ -149,4 +152,205 @@ describe('app 联网模式（Web 入口：Canvas UI + 真实中继服务器）',
     // 仍可再次尝试（不会卡在 busy）
     expect(await inst.actions.createRoom({ password: '' })).toBe(false);
   }, 20_000);
+});
+
+describe('服务端托管 Web 房间', () => {
+  const client = (d: Device) => d.inst.getStatus().client;
+  let serverBase = '';
+  const gameRooms = async (): Promise<number> =>
+    ((await (await fetch(`${serverBase}/health`)).json()) as { game: { rooms: number } }).game.rooms;
+  const postRoom = (body: unknown): Promise<Response> =>
+    fetch(`${serverBase}/game/rooms`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const startHostedGame = async (game: GamePluginDefinition, serverOptions?: ServerOptions) => {
+    app = await buildServer(serverOptions);
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address();
+    if (!address || typeof address === 'string') throw new Error('no address');
+    const url = new URL(`ws://127.0.0.1:${address.port}/game`);
+    serverBase = `http://127.0.0.1:${address.port}`;
+    return async (i: number, storage?: FakePlatform['storage'], connect = nodeConnect): Promise<Device> => {
+      const platform = createFakePlatform({ clock, storage, random: createSeededRandom(700 + i) });
+      const inst = createGameInstance({
+        instanceId: `web${i}`, platform, network: 'online', games: [game], debug: true,
+        defaultNickname: `玩家${i}`, transport: createRelayTransport({ url: url.href, connect, clock }),
+        createHostedRoom: createHostedRoomApi(url),
+      });
+      const device = { inst, platform };
+      devices.push(device);
+      await inst.start();
+      return device;
+    };
+  };
+
+  it('房主关页后保留原对局，凭浏览器存储恢复原座位并完成结算', async () => {
+    // 房主离开时限远小于掉线判定与恢复耗时：对局中不应因此关闭房间
+    const makeDevice = await startHostedGame(lostCitiesGame, { gameRooms: { ownerAwayMs: 3000 } });
+    const view = (d: Device) => client(d).snapshot?.view as LostCitiesPlayerView | undefined;
+    const owner = await makeDevice(1);
+    const guest = await makeDevice(2);
+    expect(await owner.inst.actions.createRoom({ password: '1212' })).toBe(true);
+    expect(owner.inst.debug!.host()).toBeNull();
+    expect(owner.inst.getStatus().isHost).toBe(true);
+    const code = owner.inst.getStatus().hostInfo!.address!;
+    expect(code).toMatch(/^\d{6}$/);
+    const endpoint = owner.inst.getStatus().endpoint;
+    expect(endpoint).toMatchObject({ kind: 'relay', peer: expect.stringMatching(/^[a-f0-9]{32}$/) });
+    expect(await guest.inst.actions.joinRoom(code, '0000')).toBe(false);
+    expect(client(guest).error).toBe('BAD_PASSWORD');
+    expect(await guest.inst.actions.joinRoom(code, '1212')).toBe(true);
+    expect(client(guest).ownerPassword).toBeUndefined();
+
+    guest.inst.actions.setReady(true);
+    await waitFor(() => client(owner).room?.players.every((p) => p.ready) === true);
+    guest.inst.actions.startMatch();
+    await waitFor(() => client(guest).commands.some((c) => c.code === 'NOT_HOST'));
+    owner.inst.actions.startMatch();
+    await waitFor(() => view(owner)?.phase === 'play' && view(guest)?.phase === 'play');
+    const first = view(owner)?.pendingAction === 'play' ? owner : guest;
+    first.inst.actions.sendGameAction({ type: 'DISCARD', cardId: view(first)!.me!.hand[0]!.id });
+    await waitFor(() => view(owner)?.phase === 'draw' && view(guest)?.phase === 'draw');
+    const { roomId, matchId } = client(owner).room!;
+    const ownerId = client(owner).playerId;
+    const ownerView = view(owner);
+    expect(view(guest)?.me?.playerId).toBe(client(guest).playerId);
+    expect(view(guest)).not.toHaveProperty('seed');
+
+    await owner.inst.dispose();
+    await waitFor(() => client(guest).snapshot?.paused?.disconnected.includes(ownerId!) === true, 15_000);
+    expect(client(guest).room?.matchId).toBe(matchId);
+    const stranger = await makeDevice(3);
+    expect(await stranger.inst.actions.joinRoom(code, '1212')).toBe(false);
+    expect(client(stranger).error).toBe('GAME_IN_PROGRESS');
+
+    const reopened = await makeDevice(4, owner.platform.storage);
+    await waitFor(() => reopened.inst.debug!.ui()!.pressables().some((p) => p.label.includes('恢复连接')));
+    click(reopened, '恢复连接');
+    await waitFor(() => !!view(reopened) && client(guest).snapshot?.paused === null);
+    expect(client(reopened).room).toMatchObject({ roomId, matchId, hostId: ownerId });
+    expect(client(reopened).playerId).toBe(ownerId);
+    expect(reopened.inst.getStatus().hostInfo).toEqual({ address: code, password: '1212' });
+    expect(view(reopened)).toEqual(ownerView);
+
+    guest.inst.actions.sendGameAction({ type: 'RESIGN' });
+    await waitFor(() => view(reopened)?.result?.winner === ownerId);
+    reopened.inst.actions.leaveRoom();
+    await waitFor(() => client(guest).phase === 'closed');
+  }, 30_000);
+
+  it('离线时房间被解散，重新打开网页会明确提示失效并清除恢复记录', async () => {
+    const makeDevice = await startHostedGame(lostCitiesGame);
+    const owner = await makeDevice(1);
+    const guest = await makeDevice(2);
+    expect(await owner.inst.actions.createRoom({ password: '' })).toBe(true);
+    const code = owner.inst.getStatus().hostInfo!.address!;
+    expect(await guest.inst.actions.joinRoom(code)).toBe(true);
+    const storage = guest.platform.storage;
+    await guest.inst.dispose();
+
+    owner.inst.actions.roomCommand({ kind: 'close-room' });
+    await waitFor(() => client(owner).phase === 'closed');
+    const reopened = await makeDevice(3, storage);
+    const ui = reopened.inst.debug!.ui()!;
+    await waitFor(() => ui.pressables().some((p) => p.label === '恢复连接'));
+    expect(ui.texts()).toContain(`上次的房间（${code}）`);
+    click(reopened, '恢复连接');
+    await waitFor(() => client(reopened).error === 'ROOM_NOT_FOUND', 2000);
+    expect(ui.texts()).toContain('恢复失败：房间已失效，请重新开房或加入其他房间');
+    expect(ui.pressables().some((p) => p.label === '恢复连接')).toBe(false);
+    expect(await storage.get('hosted-room-session')).toBeNull();
+    expect(await reopened.inst.actions.joinRoom(code)).toBe(false);
+    expect(client(reopened).error).toBe('ROOM_NOT_FOUND');
+  });
+
+  it('房间号下的内部房间 ID 已变化时，旧会话也按房间失效处理', async () => {
+    const makeDevice = await startHostedGame(lostCitiesGame);
+    const owner = await makeDevice(1);
+    expect(await owner.inst.actions.createRoom({ password: '' })).toBe(true);
+    const storage = owner.platform.storage;
+    const saved = JSON.parse((await storage.get('hosted-room-session'))!);
+    await storage.set('hosted-room-session', JSON.stringify({ ...saved, roomId: 'previous-room' }));
+    const reopened = await makeDevice(2, storage);
+    expect(await reopened.inst.actions.resumeSaved()).toBe(false);
+    expect(client(reopened).error).toBe('ROOM_NOT_FOUND');
+    expect(await storage.get('hosted-room-session')).toBeNull();
+    expect(client(owner).room?.status).toBe('lobby');
+  });
+
+  it('暂时投递失败会保留恢复记录，点放弃后才清除', async () => {
+    const makeDevice = await startHostedGame(lostCitiesGame);
+    const owner = await makeDevice(1);
+    expect(await owner.inst.actions.createRoom({ password: '' })).toBe(true);
+    const storage = owner.platform.storage;
+    await owner.inst.dispose();
+
+    const dropDatagrams: RelayConnect = (url, handlers) => ({ ...nodeConnect(url, handlers), send: () => undefined });
+    const reopened = await makeDevice(2, storage, dropDatagrams);
+    expect(await reopened.inst.actions.resumeSaved()).toBe(false);
+    expect(client(reopened).error).toBe('DELIVERY_FAILED');
+    expect(await storage.get('hosted-room-session')).not.toBeNull();
+    const ui = reopened.inst.debug!.ui()!;
+    await waitFor(() => ui.pressables().some((p) => p.label === '恢复连接' && !p.disabled));
+    click(reopened, '放弃');
+    await waitFor(() => !ui.pressables().some((p) => p.label === '恢复连接'));
+    expect(await storage.get('hosted-room-session')).toBeNull();
+  }, 12_000);
+
+  it('在服务端分配身份并向房主发送公开播报', async () => {
+    const makeDevice = await startHostedGame(werewolfGame);
+    const [owner, ...guests] = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => makeDevice(i)));
+    expect(await owner!.inst.actions.createRoom({ password: '', rules: { invalid: 'on' } })).toBe(false);
+    expect(await owner!.inst.actions.createRoom({ password: '' })).toBe(true);
+    const code = owner!.inst.getStatus().hostInfo!.address!;
+    expect(await Promise.all(guests.map((guest) => guest.inst.actions.joinRoom(code)))).toEqual([true, true, true, true, true]);
+    for (const guest of guests) guest.inst.actions.setReady(true);
+    await waitFor(() => client(owner!).room?.players.every((p) => p.ready) === true);
+    owner!.inst.actions.startMatch();
+    await waitFor(() => guests.every((d) => !!client(d).snapshot) && owner!.platform.announcements.length > 0);
+    expect(owner!.platform.announcements).toEqual(['游戏开始，请各自查看身份，确认后天黑。']);
+    for (const guest of guests) {
+      const view = client(guest).snapshot!.view as WerewolfPlayerView;
+      expect(view.phase).toBe('reveal');
+      expect(view.me?.role).toBeDefined();
+      expect(view).not.toHaveProperty('delaySalt');
+      expect(guest.platform.announcements).toEqual([]);
+    }
+  });
+
+  it('开房后房主一直未连接时，短时间内回收房间', async () => {
+    await startHostedGame(lostCitiesGame, { gameRooms: { unboundTimeoutMs: 300 } });
+    const response = await postRoom({ gameId: 'lost-cities', nickname: '玩家1', password: '', rules: {} });
+    expect(response.status).toBe(201);
+    expect(await gameRooms()).toBe(1);
+    const start = Date.now();
+    while ((await gameRooms()) > 0) {
+      if (Date.now() - start > 5000) throw new Error('room not reclaimed');
+      await sleep(100);
+    }
+  });
+
+  it('房主在大厅离开超过时限后关闭房间', async () => {
+    const makeDevice = await startHostedGame(lostCitiesGame, { gameRooms: { ownerAwayMs: 3000 } });
+    const owner = await makeDevice(1);
+    const guest = await makeDevice(2);
+    expect(await owner.inst.actions.createRoom({ password: '' })).toBe(true);
+    const code = owner.inst.getStatus().hostInfo!.address!;
+    expect(await guest.inst.actions.joinRoom(code)).toBe(true);
+    await owner.inst.dispose();
+    await sleep(1000);
+    expect(client(guest).phase).toBe('in-room');
+    await waitFor(() => client(guest).phase === 'closed', 10_000);
+    expect(client(guest).error).toBe('host-left');
+    expect(await gameRooms()).toBe(0);
+  }, 30_000);
+
+  it('按来源 IP 限制开房频率，/health 报告托管房间数', async () => {
+    await startHostedGame(lostCitiesGame, { gameRooms: { createPerMinute: 2 } });
+    const body = { gameId: 'lost-cities', nickname: '玩家1', password: '', rules: {} };
+    expect((await postRoom(body)).status).toBe(201);
+    expect((await postRoom(body)).status).toBe(201);
+    const limited = await postRoom(body);
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ code: 'RATE_LIMITED' });
+    expect(await gameRooms()).toBe(2);
+  });
 });

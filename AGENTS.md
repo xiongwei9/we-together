@@ -17,7 +17,7 @@
 - 共享核心与游戏规则不得依赖 `wx`、DOM、React 或 Node.js API。平台相关逻辑仅放在 `packages/platform/src/web`、`packages/platform/src/wechat` 和 `apps/*`。共享核心由仅配置 `ES2022` 库的 `tsconfig.core.json` 检查。
 - Runtime、Client、Store、Input、Storage 和 Transport 必须支持显式创建多个实例，禁止依赖模块级可变单例、全局 Canvas 或固定玩家 ID。
 - 模拟器须在同一页面挂载多个实例。各实例和批量操作均走正常的 Client 命令与状态同步链路，禁止用 iframe、多 Tab 或直接共享 Host Store 替代该链路。
-- `apps/server` 只做中继转发，不运行游戏规则、不解析或记录游戏 payload。权威状态由房主设备的 Host 持有。服务器不引用 `@we/*` 运行时包。
+- Web 的 `/game` 由 `apps/server` 运行共享 Host 和游戏规则，权威状态保存在服务端内存。`/relay` 仅为模拟器联网模式转发，房主设备运行 Host。微信局域网也由房主设备运行 Host。服务端日志不得记录游戏 payload 或会话凭证。
 - 原型与安全模式分离。微信构建不得包含模拟器、Inspector 或测试夹具入口。正式 Web 和微信入口均不得启用 `debug`。
 
 ## 协议与状态边界

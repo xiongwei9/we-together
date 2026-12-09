@@ -8,10 +8,12 @@ export { createPlayerClient, type ClientState, type CommandStatus, type PlayerCl
 export {
   ERROR_TEXT,
   MAX_PASSWORD,
+  parseRoomCreation,
   type Envelope,
   type PauseInfo,
   type PlayerSnapshot,
   type RoomAction,
+  type RoomCreation,
   type RoomPlayer,
   type RoomView,
 } from './protocol';

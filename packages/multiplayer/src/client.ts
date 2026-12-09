@@ -11,7 +11,7 @@ import {
   type RoomAction,
   type RoomView,
 } from './protocol';
-import type { Endpoint } from './transport';
+import { endpointKey, type Endpoint } from './transport';
 
 /** Client / Player Session（设计 §7.3 / §9.1）。只持有本玩家的授权投影。 */
 
@@ -31,6 +31,7 @@ export interface ClientState {
   error: string | null;
   hostAddress: string | null;
   isLocalHost: boolean;
+  ownerPassword?: string;
   playerId: string | null;
   room: RoomView | null;
   snapshot: PlayerSnapshot | null;
@@ -58,6 +59,7 @@ export interface PlayerClient {
   resume(saved: SavedSession): Promise<boolean>;
   /** 断线后在原链路上重新绑定会话 */
   reconnect(): Promise<boolean>;
+  roomUnavailable(endpoint: Endpoint): void;
   roomCommand(action: RoomAction): string;
   gameCommand(action: unknown): string;
   retry(commandId: string): void;
@@ -68,7 +70,6 @@ export interface PlayerClient {
   dispose(): void;
 }
 
-const SESSION_KEY = 'session';
 const MAX_COMMANDS = 20;
 
 export function createPlayerClient(options: {
@@ -77,12 +78,15 @@ export function createPlayerClient(options: {
   ids: IdFactory;
   storage: StoragePort;
   gameId: string;
+  onAnnounce?: (text: string) => void;
+  sessionKey?: string;
   heartbeatMs?: number;
   suspectMs?: number;
   lostMs?: number;
   requestTimeoutMs?: number;
 }): PlayerClient {
   const { net, clock, ids, storage, gameId } = options;
+  const sessionKey = options.sessionKey ?? 'session';
   const heartbeatMs = options.heartbeatMs ?? 2000;
   const suspectMs = options.suspectMs ?? 6000;
   const lostMs = options.lostMs ?? 10000;
@@ -145,11 +149,11 @@ export function createPlayerClient(options: {
       credential,
       nickname,
     };
-    await storage.set(SESSION_KEY, JSON.stringify(saved));
+    await storage.set(sessionKey, JSON.stringify(saved));
   };
 
   const clearSaved = (): void => {
-    storage.remove(SESSION_KEY).catch(() => undefined);
+    storage.remove(sessionKey).catch(() => undefined);
   };
 
   // ---- 心跳 ---------------------------------------------------------------
@@ -200,6 +204,13 @@ export function createPlayerClient(options: {
     if (pendingRequest?.requestId === requestId) pendingRequest.finish(ok, error);
   };
 
+  const closeRoom = (reason: string): void => {
+    pendingRequest?.finish(false, null);
+    stopHeartbeat();
+    clearSaved();
+    set({ phase: 'closed', error: reason, snapshot: null });
+  };
+
   // ---- 入站 ---------------------------------------------------------------
 
   const acceptSnapshot = (snap: PlayerSnapshot): void => {
@@ -233,9 +244,10 @@ export function createPlayerClient(options: {
         if (pendingRequest?.requestId !== env.payload.requestId) return;
         epoch = env.payload.sessionEpoch;
         if (env.type === 'JOIN_ACCEPT') credential = env.payload.credential;
-        set({ phase: 'in-room', error: null, playerId: env.payload.playerId, link: 'ok' });
+        const ownerPassword = env.type === 'RESUME_ACCEPT' ? env.payload.ownerPassword : undefined;
+        set({ phase: 'in-room', error: null, playerId: env.payload.playerId, link: 'ok', ownerPassword });
         acceptRoom(env.payload.room);
-        void persist();
+        void persist().catch(() => undefined);
         startHeartbeat();
         finishRequest(env.payload.requestId, true, null);
         if (env.type === 'RESUME_ACCEPT') send({ type: 'SYNC_REQUEST', payload: {} }, true);
@@ -243,6 +255,7 @@ export function createPlayerClient(options: {
       }
       case 'JOIN_REJECT':
       case 'RESUME_REJECT':
+        if (pendingRequest?.requestId !== env.payload.requestId) return;
         if (env.type === 'RESUME_REJECT') clearSaved();
         finishRequest(env.payload.requestId, false, env.payload.code);
         return;
@@ -257,6 +270,11 @@ export function createPlayerClient(options: {
       case 'PLAYER_SNAPSHOT':
         if (env.to !== state.playerId) return;
         acceptSnapshot(env.payload);
+        return;
+      case 'ANNOUNCEMENT':
+        if (state.phase === 'in-room' && env.to === state.playerId && env.sessionEpoch === epoch && env.roomId === state.room?.roomId) {
+          options.onAnnounce?.(env.payload.text);
+        }
         return;
       case 'COMMAND_RESULT': {
         const { commandId, ok, code } = env.payload;
@@ -277,9 +295,7 @@ export function createPlayerClient(options: {
         return;
       case 'ROOM_CLOSED':
         if (env.to !== state.playerId) return;
-        stopHeartbeat();
-        clearSaved();
-        set({ phase: 'closed', error: env.payload.reason, snapshot: null });
+        closeRoom(env.payload.reason);
         return;
     }
   };
@@ -338,6 +354,7 @@ export function createPlayerClient(options: {
         error: null,
         hostAddress,
         isLocalHost: link.endpoint === null,
+        ownerPassword: undefined,
         playerId: null,
         room: null,
         snapshot: null,
@@ -356,11 +373,14 @@ export function createPlayerClient(options: {
       credential = saved.credential;
       roomId = saved.roomId;
       nickname = saved.nickname;
+      // 服务端开房的新凭证先保存在本机，首次绑定中断时也能从首页重试。
+      void storage.set(sessionKey, JSON.stringify(saved)).catch(() => undefined);
       set({
         phase: 'resuming',
         error: null,
         hostAddress: saved.hostAddress,
         isLocalHost: false,
+        ownerPassword: undefined,
         playerId: saved.playerId,
         room: null,
         snapshot: null,
@@ -375,6 +395,15 @@ export function createPlayerClient(options: {
       const requestId = ids.next('rq');
       set({ error: null });
       return request({ type: 'RESUME_REQUEST', payload: { requestId, playerId: state.playerId, credential } });
+    },
+    roomUnavailable(endpoint) {
+      if (hostLink?.key !== endpointKey(endpoint)) return;
+      if (state.phase === 'in-room') {
+        closeRoom('ROOM_NOT_FOUND');
+      } else if (pendingRequest && (state.phase === 'joining' || state.phase === 'resuming')) {
+        if (state.phase === 'resuming') clearSaved();
+        pendingRequest.finish(false, 'ROOM_NOT_FOUND');
+      }
     },
     roomCommand(action) {
       const commandId = ids.next('cmd');
@@ -405,10 +434,10 @@ export function createPlayerClient(options: {
       if (state.phase === 'in-room') send({ type: 'ROOM_COMMAND', payload: { commandId: ids.next('cmd'), action: { kind: 'leave' } } }, true);
       resetSession();
       clearSaved();
-      set({ phase: 'idle', error: null, room: null, snapshot: null, playerId: null, commands: [], link: 'ok', hostAddress: null });
+      set({ phase: 'idle', error: null, room: null, snapshot: null, playerId: null, commands: [], link: 'ok', hostAddress: null, ownerPassword: undefined });
     },
     async loadSavedSession() {
-      const raw = await storage.get(SESSION_KEY);
+      const raw = await storage.get(sessionKey);
       if (!raw) return null;
       try {
         const s = JSON.parse(raw) as SavedSession;
