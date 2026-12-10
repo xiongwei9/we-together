@@ -228,7 +228,7 @@ describe('六人狼人杀完整对局（VirtualNetwork）', () => {
     await world.run(500);
     expect(p2.client.getState().commands.find((c) => c.commandId === denied)?.code).toBe('NOT_HOST');
     // 非法取值
-    const bad = host.client.roomCommand({ kind: 'set-rule', key: 'board', value: '7' });
+    const bad = host.client.roomCommand({ kind: 'set-rule', key: 'board', value: '10' });
     await world.run(500);
     expect(host.client.getState().commands.find((c) => c.commandId === bad)?.code).toBe('BAD_RULE');
     host.client.roomCommand({ kind: 'set-rule', key: 'sheriff', value: 'on' });

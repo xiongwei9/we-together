@@ -22,7 +22,7 @@ const FAST: WerewolfConfig = {
   },
 };
 
-async function setup(seed: number, preset: keyof typeof NETWORK_PRESETS = 'ideal') {
+async function setup(seed: number, preset: keyof typeof NETWORK_PRESETS = 'ideal', count = 6) {
   const clock = createManualClock(1000);
   const network = createVirtualNetwork({ networkId: 'ui-net', clock, seed, faults: NETWORK_PRESETS[preset] });
   const flush = async (): Promise<void> => {
@@ -35,7 +35,7 @@ async function setup(seed: number, preset: keyof typeof NETWORK_PRESETS = 'ideal
     }
   };
   const devices: { inst: GameInstance; platform: FakePlatform }[] = [];
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= count; i++) {
     const platform = createFakePlatform({ clock, random: createSeededRandom(seed * 100 + i) });
     const inst = createGameInstance({
       instanceId: `p${i}`,
@@ -77,9 +77,9 @@ async function finishDay(devices: { inst: GameInstance }[], run: (ms: number) =>
   }
 }
 
-describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
-  it('通过点击 Canvas 按钮完成开房、加入、准备、开始与身份确认，并由 Bot 走完整局', async () => {
-    const { devices, run, clock, network } = await setup(3);
+describe('单页面独立游戏实例（共享 Canvas UI）', () => {
+  it.each([6, 7, 8] as const)('%i 人通过 Canvas 开房、加入、准备、开始与身份确认，并由 Bot 走完整局', async (board) => {
+    const { devices, run, clock, network } = await setup(3, 'ideal', board);
     const [host, p2] = devices as [(typeof devices)[0], (typeof devices)[0]];
 
     // 创建房间时可选密码：留空表示不设密码
@@ -92,6 +92,11 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
 
     // 开房后先进入房间规则页：点击切换「警长」为首日竞选
     expect(host.inst.debug!.ui()!.texts()).toContain('房间规则');
+    for (let next = 7; next <= board; next++) {
+      click(host, /^板子 /);
+      await run(300);
+      expect(host.inst.getStatus().client.room!.rules.find((r) => r.key === 'board')?.value).toBe(String(next));
+    }
     click(host, /^警长 /);
     await run(300);
     expect(host.inst.getStatus().client.room!.rules.find((r) => r.key === 'sheriff')?.value).toBe('on');
@@ -105,6 +110,7 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
     click(p2, '玩家1 的房间');
     await run(500);
     expect(p2.inst.getStatus().client.phase).toBe('in-room');
+    expect(p2.inst.getStatus().client.room!.capacity).toEqual({ min: board, max: board });
     // 加入者在大厅看到房间规则摘要
     expect(p2.inst.debug!.ui()!.texts().some((t) => t.includes('首日竞选警长'))).toBe(true);
 
@@ -128,9 +134,11 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
     }
     await run(500);
     expect(view(host)?.phase).toBe('night-wolf');
+    const hunters = devices.filter((d) => view(d)?.me?.role === 'hunter');
+    expect(hunters).toHaveLength(board === 6 ? 0 : 1);
 
     // 狼人选择目标：可选任意存活玩家（含自刀）；队友的意向选择实时显示
-    const wolves = devices.filter((d) => view(d)?.me?.role === 'wolf');
+    const wolves = devices.filter((d) => !!view(d)?.wolf);
     expect(wolves).toHaveLength(2);
     const [wa, wb] = wolves as [(typeof devices)[0], (typeof devices)[0]];
     const room = host.inst.getStatus().client.room!;
@@ -139,7 +147,7 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
       return `${p.seat}号 ${p.nickname}`;
     };
     const idOf = (d: (typeof devices)[0]): string => d.inst.getStatus().client.playerId!;
-    const victimId = view(wa)!.players.find((p) => p.playerId !== idOf(wa) && p.playerId !== idOf(wb))!.playerId;
+    const victimId = board === 8 ? idOf(hunters[0]!) : view(wa)!.players.find((p) => p.playerId !== idOf(wa) && p.playerId !== idOf(wb))!.playerId;
     const tile = (d: (typeof devices)[0], id: string) => d.inst.debug!.ui()!.pressables().find((x) => x.label.startsWith(nameOf(id)));
     await run(100);
     const selectable = (d: (typeof devices)[0], id: string): boolean => !!tile(d, id) && !tile(d, id)!.disabled;
@@ -157,6 +165,37 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
     expect(host.platform.announcements.some((a) => a.includes('天黑请闭眼'))).toBe(true);
     // 非 Host 不播放公共音频
     expect(p2.platform.announcements).toHaveLength(0);
+
+    if (board === 8) {
+      const hunter = hunters[0]!;
+      const king = wolves.find((d) => view(d)?.me?.role === 'wolf-king')!;
+      const villager = devices.find((d) => view(d)?.me?.role === 'villager')!;
+      click(wb, nameOf(victimId));
+      await run(200);
+      click(wb, '确认袭击');
+      await run(300);
+      devices.find((d) => view(d)?.pendingAction === 'witch')!.inst.actions.sendGameAction({ type: 'WITCH_ACTION', action: 'pass' });
+      await run(300);
+      devices.find((d) => view(d)?.pendingAction === 'seer-check')!.inst.actions.sendGameAction({ type: 'SEER_PASS' });
+      await run(300);
+      for (const d of devices) d.inst.actions.sendGameAction({ type: 'SHERIFF_SIGNUP', join: false });
+      await run(400);
+      expect(view(hunter)?.pendingAction).toBe('hunter');
+      click(hunter, nameOf(idOf(king)));
+      await run(100);
+      click(hunter, /^开枪$/);
+      await run(400);
+      expect(view(king)?.pendingAction).toBe('wolf-king');
+      expect(view(villager)?.wolfKing).toBeNull();
+      click(king, nameOf(idOf(villager)));
+      await run(100);
+      click(king, /^开枪$/);
+      await run(400);
+      expect(view(villager)?.me?.alive).toBe(false);
+      expect(view(villager)?.history.at(-1)).toEqual({ kind: 'shot', round: 1, shooter: idOf(king), target: idOf(villager) });
+      expect(host.platform.announcements).toContain(`${view(king)!.me!.seat}号 开枪，${view(villager)!.me!.seat}号 被带走。`);
+      expect(host.platform.announcements.some((t) => t.includes('狼王'))).toBe(false);
+    }
 
     const rng = createSeededRng(7);
     for (let i = 0; i < 400 && host.inst.getStatus().client.room?.status !== 'finished'; i++) {
@@ -326,10 +365,17 @@ describe('单页面六个独立游戏实例（共享 Canvas UI）', () => {
     click(host, '结束遗言');
     await run(500);
     expect(view(host)?.phase).toBe('day-speech');
-    // 遗言结束后：出局房主没有任何可点击项
-    expect(enabled()).toHaveLength(0);
+    // 遗言结束后：出局房主只能查看自己的身份
+    expect(enabled()).toEqual(['我的身份']);
     expect(view(host)?.pendingAction).toBeNull();
     expect(host.inst.debug!.ui()!.texts()).toContain('你已出局');
+    click(host, '我的身份');
+    await run(100);
+    const texts = host.inst.debug!.ui()!.texts();
+    expect(texts).toContain('你已出局');
+    expect(texts).toContain('已出局');
+    expect(texts).toContain({ wolf: '狼人', villager: '平民', seer: '预言家', witch: '女巫' }[role(host) as string]);
+    expect(enabled()).toEqual(['收起身份']);
   });
   it('神职出局后的假播报阶段：其他玩家的界面与神职在场时完全一致（闭眼等待）', async () => {
     const { devices, run } = await setup(17);

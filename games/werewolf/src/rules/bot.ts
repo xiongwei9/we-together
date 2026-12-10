@@ -40,7 +40,11 @@ export function chooseBotAction(view: WerewolfPlayerView, rng: () => number): We
       return target ? { type: 'SEER_CHECK', targetId: target } : { type: 'SEER_PASS' };
     }
     case 'hunter':
-      return { type: 'HUNTER_SHOOT', targetId: view.hunter?.canShoot && rng() < 0.7 ? pick(aliveOthers) : null };
+    case 'wolf-king':
+      return {
+        type: view.pendingAction === 'hunter' ? 'HUNTER_SHOOT' : 'WOLF_KING_SHOOT',
+        targetId: rng() < 0.7 ? pick(aliveOthers) : null,
+      };
     case 'badge':
       return { type: 'BADGE_PASS', targetId: rng() < 0.8 ? pick(aliveOthers) : null };
     case 'sheriff-signup':

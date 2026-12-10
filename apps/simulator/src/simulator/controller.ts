@@ -297,7 +297,7 @@ export function createSimulationController(games: readonly GamePluginDefinition[
       const gameId = h.getStatus().gameId;
       const g = gameById(gameId);
       if (!gameId || !g) return '请先在实例 1 的 app 首页选择游戏';
-      // 板子与模拟人数一致（例如 6 人 / 9 人局）
+      // 用模拟人数匹配插件提供的板子
       const rules = g.rules;
       const board = String(config?.playerCount ?? '');
       const hasBoard = rules.ruleOptions(rules.defaultConfig).some((r) => r.key === 'board' && r.choices.some((c) => c.value === board));

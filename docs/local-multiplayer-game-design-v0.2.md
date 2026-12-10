@@ -4,7 +4,7 @@
 
 ## 1. 项目范围
 
-同一套框架支持[狼人杀 6／9 人局](../games/werewolf/werewolf-6-9-rules.md)和[失落的城市双人比赛](../games/lost-cities/lost-cities-game-rules.md)。Web 的服务端运行权威游戏逻辑，微信和模拟器由房主设备运行。各玩家通过本地 Canvas 界面提交命令并接收自己的视图。
+同一套框架支持[狼人杀 6–9 人局](../games/werewolf/README.md)和[失落的城市双人比赛](../games/lost-cities/lost-cities-game-rules.md)。Web 的服务端运行权威游戏逻辑，微信和模拟器由房主设备运行。各玩家通过本地 Canvas 界面提交命令并接收自己的视图。
 
 ## 2. 客户端入口
 
@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | [微信小游戏](../apps/wechat/README.md) | 一个 | 局域网 UDP | 局域网列表，或手动输入房主的 `IP:端口` |
 | [Web 客户端](../apps/web/README.md) | 一个 | 服务端托管，WebSocket 同步 | 6 位房间号 |
-| [PC 模拟器](../apps/simulator/README.md) | 同页 2／6／9 个 | 默认虚拟局域网，可改用 WebSocket 中继 | 模拟局域网发现或输入房间号，可用工具栏批量操作 |
+| [PC 模拟器](../apps/simulator/README.md) | 同页 2 或 6–9 个 | 默认虚拟局域网，可改用 WebSocket 中继 | 模拟局域网发现或输入房间号，可用工具栏批量操作 |
 
 入口创建实例时指定 `network` 和对应的 Transport。模拟器切换网络时重新创建实例。Web 客户端和微信使用不同的网络入口，各自在同一联机方式下与其他玩家互通。
 
@@ -144,7 +144,7 @@ Client 默认每 2 秒发送心跳，Host 以 6 秒和 10 秒作为可疑与掉�
 
 | 游戏 | 玩法与房规 | 实现入口 |
 | --- | --- | --- |
-| 狼人杀 | [6 人预女局、9 人预女猎局及可配置房规](../games/werewolf/werewolf-6-9-rules.md) | [狼人杀模块](../games/werewolf/README.md) |
+| 狼人杀 | [6／9 人局基础规则](../games/werewolf/werewolf-6-9-rules.md)、[7／8 人局扩展规则](../games/werewolf/werewolf-7-11-rules.md#1-板子配置总览) | [狼人杀模块](../games/werewolf/README.md) |
 | 失落的城市 | [双人五色牌、计分与线上约定](../games/lost-cities/lost-cities-game-rules.md) | [失落的城市模块](../games/lost-cities/README.md) |
 
 ## 12. 公共场景

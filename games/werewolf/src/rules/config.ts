@@ -1,9 +1,11 @@
 import type { RuleOption } from '@we/multiplayer';
 import type { Board, Role, WerewolfConfig, WerewolfTimers } from './types';
 
-/** 板子配置（规则文档 §2） */
+/** 板子配置：6／9 人见 werewolf-6-9-rules.md §2，7／8 人见 werewolf-7-11-rules.md §1 */
 export const ROLE_DECKS: Record<Board, readonly Role[]> = {
   6: ['wolf', 'wolf', 'villager', 'villager', 'seer', 'witch'],
+  7: ['wolf', 'wolf', 'villager', 'villager', 'seer', 'witch', 'hunter'],
+  8: ['wolf', 'wolf-king', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter'],
   9: ['wolf', 'wolf', 'wolf', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter'],
 };
 
@@ -55,6 +57,8 @@ const RULES: readonly RuleDef[] = [
     label: '板子',
     choices: [
       { value: '6', label: '6 人预女局' },
+      { value: '7', label: '7 人预女猎局' },
+      { value: '8', label: '8 人狼王预女猎局' },
       { value: '9', label: '9 人预女猎局' },
     ],
     get: (c) => String(c.board),
@@ -126,7 +130,7 @@ const oneOf = <T>(v: unknown, values: readonly T[]): v is T => values.includes(v
 export function isValidConfig(c: unknown): c is WerewolfConfig {
   if (typeof c !== 'object' || c === null) return false;
   const x = c as Record<string, unknown>;
-  if (!oneOf(x.board, [6, 9] as const) || typeof x.sheriff !== 'boolean' || typeof x.selfExplode !== 'boolean') return false;
+  if (typeof x.board !== 'number' || !Object.hasOwn(ROLE_DECKS, x.board) || typeof x.sheriff !== 'boolean' || typeof x.selfExplode !== 'boolean') return false;
   if (!oneOf(x.witchSelfSave, ['never', 'first-night', 'always'] as const) || !oneOf(x.wolfKill, ['majority', 'unanimous'] as const)) return false;
   if (!oneOf(x.speechSec, SPEECH_SECONDS)) return false;
   const t = x.timers as Record<string, unknown> | undefined;

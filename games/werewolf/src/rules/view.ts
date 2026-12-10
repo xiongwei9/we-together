@@ -1,4 +1,5 @@
 import { EXPLODE_PHASES, SPEECH_PHASES, VOTE_PHASES, currentSpeaker, order } from './engine';
+import { isWolf } from './roles';
 import type { PendingAction, WerewolfPlayerView, WerewolfState } from './types';
 
 /** 当前玩家需要执行的操作 */
@@ -10,13 +11,15 @@ function pendingFor(s: WerewolfState, id: string): { action: PendingAction; subm
     case 'reveal':
       return { action: 'confirm', submitted: s.confirmed.includes(id) };
     case 'night-wolf':
-      return me.alive && me.role === 'wolf' ? { action: 'wolf-vote', submitted: id in s.wolfVotes } : none;
+      return me.alive && isWolf(me.role) ? { action: 'wolf-vote', submitted: id in s.wolfVotes } : none;
     case 'night-witch':
       return me.alive && me.role === 'witch' ? { action: 'witch', submitted: s.witchAction !== null } : none;
     case 'night-seer':
       return me.alive && me.role === 'seer' ? { action: 'seer-check', submitted: s.seerActed } : none;
-    case 'hunter':
-      return s.batch?.hunter === id ? { action: 'hunter', submitted: false } : none;
+    case 'hunter': {
+      const shooter = s.batch?.shooter;
+      return shooter?.playerId === id ? { action: shooter.role, submitted: false } : none;
+    }
     case 'badge':
       return s.sheriff === id ? { action: 'badge', submitted: false } : none;
     case 'sheriff-signup':
@@ -41,6 +44,7 @@ function actionLimit(s: WerewolfState, action: PendingAction): number | null {
     case 'seer-check':
       return t.seerMs;
     case 'hunter':
+    case 'wolf-king':
       return t.hunterMs;
     default:
       return null;
@@ -54,28 +58,33 @@ export function projectView(s: WerewolfState, playerId: string): WerewolfPlayerV
   const c = s.config;
   const night = s.phase.startsWith('night');
 
-  // 出局玩家只接收公开信息（猎人开枪资格除外）
+  // 出局玩家只接收公开信息、本人的死亡处理权限，以及本人身份已知的信息：狼队友名单、预言家查验记录、女巫剩余药量。
   let wolf: WerewolfPlayerView['wolf'] = null;
-  if (me?.alive && me.role === 'wolf') {
+  if (me && isWolf(me.role)) {
+    const teammates = order(s).filter((id) => id !== playerId && isWolf(s.players[id]!.role));
+    // 狼队当晚的投票、意向和刀口只给存活狼人
+    const live = me.alive && s.phase === 'night-wolf';
     wolf = {
-      teammates: order(s).filter((id) => id !== playerId && s.players[id]!.role === 'wolf'),
-      votes: s.phase === 'night-wolf' ? { ...s.wolfVotes } : null,
-      intents: s.phase === 'night-wolf' ? { ...s.wolfIntents } : null,
-      revote: s.phase === 'night-wolf' && s.wolfRevote ? [...s.wolfRevote] : null,
-      target: night && s.phase !== 'night-wolf' ? s.wolfTarget : null,
+      teammates,
+      king: teammates.find((id) => s.players[id]!.role === 'wolf-king') ?? null,
+      votes: live ? { ...s.wolfVotes } : null,
+      intents: live ? { ...s.wolfIntents } : null,
+      revote: live && s.wolfRevote ? [...s.wolfRevote] : null,
+      target: me.alive && night && s.phase !== 'night-wolf' ? s.wolfTarget : null,
     };
   }
 
   let seer: WerewolfPlayerView['seer'] = null;
-  if (me?.alive && me.role === 'seer') {
-    const last = s.phase === 'night-seer' ? s.seerLastCheck : null;
+  if (me?.role === 'seer') {
+    // 查验记录是本人已获得的信息，出局后仍可在身份卡中查看；本轮查验结果只在存活时展示
+    const last = me.alive && s.phase === 'night-seer' ? s.seerLastCheck : null;
     seer = { checks: { ...s.seerChecks }, lastCheck: last ? { targetId: last, team: s.seerChecks[last]! } : null };
   }
 
   let witch: WerewolfPlayerView['witch'] = null;
-  if (me?.alive && me.role === 'witch') {
-    // 只有解药未用时才能看到刀口
-    const wolfTarget = s.phase === 'night-witch' && s.witchInventory.antidote ? s.wolfTarget : null;
+  if (me?.role === 'witch') {
+    // 只有存活且解药未用时才能看到刀口；出局后仍可查看剩余药量
+    const wolfTarget = me.alive && s.phase === 'night-witch' && s.witchInventory.antidote ? s.wolfTarget : null;
     const rule = c.witchSelfSave;
     const selfOk = rule === 'always' || (rule === 'first-night' && s.round === 1);
     witch = {
@@ -86,7 +95,9 @@ export function projectView(s: WerewolfState, playerId: string): WerewolfPlayerV
     };
   }
 
-  const hunter = s.phase === 'hunter' && me?.role === 'hunter' && s.batch?.deaths.includes(playerId) ? { canShoot: s.batch.hunter === playerId } : null;
+  const canShoot = pending.action === 'hunter' || pending.action === 'wolf-king';
+  const initialDeath = s.phase === 'hunter' && s.batch?.shotStep === 'first' && s.batch.deaths.includes(playerId);
+  const shot = canShoot || initialDeath ? { canShoot } : null;
 
   const speaker = currentSpeaker(s);
   const inVote = VOTE_PHASES.includes(s.phase);
@@ -113,11 +124,12 @@ export function projectView(s: WerewolfState, playerId: string): WerewolfPlayerV
     wolf,
     seer,
     witch,
-    hunter,
+    hunter: me?.role === 'hunter' ? shot : null,
+    wolfKing: me?.role === 'wolf-king' ? shot : null,
     pendingAction: pending.action,
     submitted: pending.submitted,
     actionLimitMs: pending.submitted ? null : actionLimit(s, pending.action),
-    canExplode: c.selfExplode && EXPLODE_PHASES.includes(s.phase) && !!me?.alive && me.role === 'wolf' && !s.result,
+    canExplode: c.selfExplode && EXPLODE_PHASES.includes(s.phase) && !!me?.alive && isWolf(me.role) && !s.result,
     canWithdraw: s.phase === 'sheriff-speech' && s.candidates.includes(playerId),
     history: JSON.parse(JSON.stringify(s.publicHistory)) as WerewolfPlayerView['history'],
     result: s.result

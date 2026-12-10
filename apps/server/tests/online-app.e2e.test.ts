@@ -295,21 +295,26 @@ describe('服务端托管 Web 房间', () => {
     expect(await storage.get('hosted-room-session')).toBeNull();
   }, 12_000);
 
-  it('在服务端分配身份并向房主发送公开播报', async () => {
+  it.each([6, 7, 8] as const)('%i 人局在服务端分配身份并向房主发送公开播报', async (board) => {
     const makeDevice = await startHostedGame(werewolfGame);
-    const [owner, ...guests] = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => makeDevice(i)));
+    const [owner, ...guests] = await Promise.all(Array.from({ length: board }, (_, i) => makeDevice(i + 1)));
     expect(await owner!.inst.actions.createRoom({ password: '', rules: { invalid: 'on' } })).toBe(false);
-    expect(await owner!.inst.actions.createRoom({ password: '' })).toBe(true);
+    const rules = board === 6 ? undefined : { board: String(board) };
+    expect(await owner!.inst.actions.createRoom({ password: '', rules })).toBe(true);
+    expect(client(owner!).room?.capacity).toEqual({ min: board, max: board });
     const code = owner!.inst.getStatus().hostInfo!.address!;
-    expect(await Promise.all(guests.map((guest) => guest.inst.actions.joinRoom(code)))).toEqual([true, true, true, true, true]);
+    expect(await Promise.all(guests.map((guest) => guest.inst.actions.joinRoom(code)))).toEqual(guests.map(() => true));
     for (const guest of guests) guest.inst.actions.setReady(true);
     await waitFor(() => client(owner!).room?.players.every((p) => p.ready) === true);
     owner!.inst.actions.startMatch();
-    await waitFor(() => guests.every((d) => !!client(d).snapshot) && owner!.platform.announcements.length > 0);
+    await waitFor(() => [owner!, ...guests].every((d) => !!client(d).snapshot) && owner!.platform.announcements.length > 0);
     expect(owner!.platform.announcements).toEqual(['游戏开始，请各自查看身份，确认后天黑。']);
+    const roles = [owner!, ...guests].map((d) => (client(d).snapshot!.view as WerewolfPlayerView).me?.role);
+    expect(roles.filter((role) => role === 'wolf-king')).toHaveLength(board === 8 ? 1 : 0);
     for (const guest of guests) {
       const view = client(guest).snapshot!.view as WerewolfPlayerView;
       expect(view.phase).toBe('reveal');
+      expect(view.rules.board).toBe(board);
       expect(view.me?.role).toBeDefined();
       expect(view).not.toHaveProperty('delaySalt');
       expect(guest.platform.announcements).toEqual([]);

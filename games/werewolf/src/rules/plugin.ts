@@ -4,8 +4,8 @@ import { SPEECH_PHASES, VOTE_PHASES, alive, reduce, validate } from './engine';
 import type { Phase, Role, WerewolfAction, WerewolfConfig, WerewolfEvent, WerewolfPlayerView, WerewolfState, Winner } from './types';
 import { projectView } from './view';
 
-/** 规则文档 werewolf-6-9-rules.md v1.0 */
-const RULES_VERSION = 'werewolf-6-9-v1';
+/** 基础规则见 werewolf-6-9-rules.md，7／8 人板子见 werewolf-7-11-rules.md。 */
+const RULES_VERSION = 'werewolf-6-7-8-9-v1.1';
 
 // ---- 解析 ---------------------------------------------------------------
 
@@ -26,6 +26,7 @@ function parseAction(raw: unknown): WerewolfAction | null {
     case 'WOLF_SELECT':
     case 'WOLF_VOTE':
     case 'HUNTER_SHOOT':
+    case 'WOLF_KING_SHOOT':
     case 'BADGE_PASS':
     case 'VOTE':
       return isTargetOrNull(a.targetId) ? { type: a.type, targetId: a.targetId } : null;
@@ -87,7 +88,7 @@ function timerSpec(s: WerewolfState): TimerSpec | null {
       if (!hasAlive('seer')) return hidden(fakeDelay(s), 'fake');
       return s.seerLastCheck ? hidden(t.seerRevealMs, 'reveal') : hidden(t.seerMs, 'act');
     case 'hunter':
-      return s.batch?.hunter ? hidden(t.hunterMs, 'act') : hidden(fakeDelay(s), 'fake');
+      return s.batch?.shooter ? hidden(t.hunterMs, 'act') : hidden(fakeDelay(s), 'fake');
     case 'badge':
       return shown(t.badgeMs);
     case 'sheriff-signup':
@@ -154,7 +155,8 @@ function announce(prev: WerewolfState | null, next: WerewolfState, events: reado
       case 'night-deaths': {
         // 警长模式首日在竞选开始时已播报「天亮了」
         const prefix = next.config.sheriff && next.round === 1 ? '' : '天亮了。';
-        out.push(e.deaths.length ? `${prefix}昨晚 ${seat(e.deaths)} 死亡。` : `${prefix}昨晚是平安夜。`);
+        const none = e.afterExplode ? '昨晚无其他玩家死亡' : '昨晚是平安夜';
+        out.push(e.deaths.length ? `${prefix}昨晚 ${seat(e.deaths)} 死亡。` : `${prefix}${none}。`);
         break;
       }
       case 'sheriff':
@@ -167,10 +169,10 @@ function announce(prev: WerewolfState | null, next: WerewolfState, events: reado
         out.push(e.playerId ? `${seat([e.playerId])} 被放逐。` : '无人被放逐。');
         break;
       case 'shot':
-        out.push(`猎人开枪，${seat([e.target])} 被带走。`);
+        out.push(`${seat([e.shooter])} 开枪，${seat([e.target])} 被带走。`);
         break;
       case 'explode':
-        out.push(`${seat([e.playerId])} 自爆，身份是狼人。`);
+        out.push(`${seat([e.playerId])} 自爆，身份是${e.role === 'wolf-king' ? '狼王' : '狼人'}。`);
         break;
       case 'badge':
         out.push(e.to ? `警徽移交给 ${seat([e.to])}。` : '警徽被撕毁。');

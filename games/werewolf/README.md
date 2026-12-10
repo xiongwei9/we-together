@@ -1,6 +1,8 @@
 # @we/werewolf · 狼人杀
 
-6 人预女局和 9 人预女猎局。面向用户的产品名为「月夜狼踪」（暂定，商标检索见[上线合规](../../docs/COMPLIANCE.md#1-名称与商标)）。默认板子、技能、计时、警长与可配置选项见[狼人杀规则](werewolf-6-9-rules.md)。
+支持 6 人预女局、7 人预女猎局、8 人狼王预女猎局和 9 人预女猎局。房主可在「房间规则」切换板子，坐满对应人数且所有玩家已连接并准备后开局。面向用户的产品名为「月夜狼踪」（暂定，商标检索见[上线合规](../../docs/COMPLIANCE.md#1-名称与商标)）。
+
+基础技能、计时、警长与房规见 [6／9 人局基础规则](werewolf-6-9-rules.md)。7 人与 8 人局的牌组，以及狼王和猎人的连锁结算，见[扩展板子规则](werewolf-7-11-rules.md#1-板子配置总览)。
 
 ## 实现入口
 
@@ -12,4 +14,4 @@
 | [plugin.ts](src/rules/plugin.ts)、[view.ts](src/rules/view.ts) | 规则契约、计时和公开播报、各玩家的授权视图 |
 | [presentation.ts](src/scenes/presentation.ts) | Canvas 界面、身份卡和对局操作 |
 
-调整规则时同步更新[规则文档](werewolf-6-9-rules.md)和[规则测试](tests/rules.test.ts)。联机流程见[跨包对局测试](../../tests/match.e2e.test.ts)。
+调整规则时同步更新对应的规则文档及[规则测试](tests/rules.test.ts)。联机流程见[跨包对局测试](../../tests/match.e2e.test.ts)。

@@ -1,6 +1,7 @@
-export type Role = 'wolf' | 'villager' | 'seer' | 'witch' | 'hunter';
+export type ShootingRole = 'hunter' | 'wolf-king';
+export type Role = 'wolf' | 'villager' | 'seer' | 'witch' | ShootingRole;
 export type Team = 'wolf' | 'good';
-export type Board = 6 | 9;
+export type Board = 6 | 7 | 8 | 9;
 
 export type Phase =
   | 'reveal'
@@ -30,6 +31,7 @@ export interface WerewolfTimers {
   seerMs: number;
   /** 预言家查验后展示结果的时长 */
   seerRevealMs: number;
+  /** 猎人和狼王每次开枪的操作时限 */
   hunterMs: number;
   badgeMs: number;
   sheriffSignupMs: number;
@@ -78,24 +80,31 @@ interface NightRecord {
 
 /** 公开事件：所有玩家都能看到 */
 export type PublicEntry =
-  | { kind: 'night'; round: number; deaths: string[] }
+  /** afterExplode：首日竞选中有人自爆后公布的死讯，deaths 不含自爆者 */
+  | { kind: 'night'; round: number; deaths: string[]; afterExplode?: true }
   /** 警长竞选结果；tied 非空表示平票进入 PK */
   | { kind: 'sheriff'; round: number; candidates: string[]; votes: Record<string, string | null> | null; pk: boolean; elected: string | null; tied: string[] }
   | { kind: 'vote'; round: number; pk: boolean; sheriff: string | null; votes: Record<string, string | null>; exiled: string | null; tied: string[] }
+  /** 不含开枪者身份 */
   | { kind: 'shot'; round: number; shooter: string; target: string }
-  | { kind: 'explode'; round: number; playerId: string }
+  | { kind: 'explode'; round: number; playerId: string; role?: 'wolf-king' }
   | { kind: 'badge'; round: number; from: string; to: string | null };
 
 /** 胜负：none 表示连续无死亡导致的无结果结束 */
 export type Winner = 'wolf' | 'good' | 'draw' | 'none';
 
+export interface Shooter {
+  playerId: string;
+  role: ShootingRole;
+}
+
 /** 当前批次死亡的后续处理：死亡技能 → 警徽 → 胜负 → 遗言 */
 interface DeathBatch {
   kind: 'night' | 'exile' | 'explode';
   deaths: string[];
-  /** 本批次具备开枪资格的猎人 */
-  hunter: string | null;
-  hunterDone: boolean;
+  /** 当前可以开枪的玩家；无可开枪者时也可能进入公开技能阶段 */
+  shooter: Shooter | null;
+  shotStep: 'pending' | 'first' | 'follow-up' | 'done';
   badgeDone: boolean;
   lastWords: string[];
 }
@@ -166,7 +175,7 @@ export type WerewolfAction =
   | { type: 'SEER_CHECK'; targetId: string }
   | { type: 'SEER_PASS' }
   /** targetId 为 null 表示放弃开枪 */
-  | { type: 'HUNTER_SHOOT'; targetId: string | null }
+  | { type: 'HUNTER_SHOOT' | 'WOLF_KING_SHOOT'; targetId: string | null }
   /** targetId 为 null 表示撕毁警徽 */
   | { type: 'BADGE_PASS'; targetId: string | null }
   | { type: 'SHERIFF_SIGNUP'; join: boolean }
@@ -182,12 +191,12 @@ export type WerewolfAction =
 
 export type WerewolfEvent =
   | { type: 'phase'; phase: Phase }
-  | { type: 'night-deaths'; deaths: string[] }
+  | { type: 'night-deaths'; deaths: string[]; afterExplode?: true }
   | { type: 'sheriff'; elected: string | null }
   | { type: 'pk'; candidates: string[]; sheriff: boolean }
   | { type: 'exile'; playerId: string | null }
-  | { type: 'shot'; target: string }
-  | { type: 'explode'; playerId: string }
+  | { type: 'shot'; shooter: string; target: string }
+  | { type: 'explode'; playerId: string; role?: 'wolf-king' }
   | { type: 'badge'; to: string | null }
   | { type: 'finished'; winner: Winner };
 
@@ -196,7 +205,7 @@ export type PendingAction =
   | 'wolf-vote'
   | 'witch'
   | 'seer-check'
-  | 'hunter'
+  | ShootingRole
   | 'badge'
   | 'sheriff-signup'
   | 'sheriff-order'
@@ -224,6 +233,7 @@ export interface WerewolfPlayerView {
   vote: { targets: string[]; myVote: string | null | undefined } | null;
   wolf: {
     teammates: string[];
+    king: string | null;
     votes: Record<string, string | null> | null;
     intents: Record<string, string | null> | null;
     revote: (string | null)[] | null;
@@ -231,8 +241,9 @@ export interface WerewolfPlayerView {
   } | null;
   seer: { checks: Record<string, Team>; lastCheck: { targetId: string; team: Team } | null } | null;
   witch: { antidote: boolean; poison: boolean; wolfTarget: string | null; canSave: boolean } | null;
-  /** 猎人开枪资格：仅在本批次死亡处理时下发给猎人本人 */
+  /** 开枪资格分别下发给符合投影范围的本人 */
   hunter: { canShoot: boolean } | null;
+  wolfKing: { canShoot: boolean } | null;
   pendingAction: PendingAction;
   submitted: boolean;
   /** 隐藏计时阶段中本人操作的时限（用于本地倒计时显示） */

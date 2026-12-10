@@ -1,6 +1,6 @@
 # we-together
 
-多人小游戏框架，内置[狼人杀（6／9 人）](games/werewolf/README.md)和[失落的城市（双人）](games/lost-cities/README.md)。微信小游戏、Web 客户端和 PC 模拟器共享规则、联机协议与 Canvas 界面。Web 对局由服务端结算，微信局域网与模拟器由房主设备结算。
+多人小游戏框架，内置[狼人杀（6–9 人）](games/werewolf/README.md)和[失落的城市（双人）](games/lost-cities/README.md)。微信小游戏、Web 客户端和 PC 模拟器共享规则、联机协议与 Canvas 界面。Web 对局由服务端结算，微信局域网与模拟器由房主设备结算。
 
 ## 快速开始
 
@@ -32,4 +32,4 @@ pnpm install
 - [开发约束](AGENTS.md)记录代码边界、测试要求和工作区操作约定。
 - [上线合规](docs/COMPLIANCE.md)记录产品名与商标、素材、用户生成内容、平台准入和隐私说明。
 - 共享包说明见 [platform](packages/platform/README.md)、[framework](packages/framework/README.md)、[multiplayer](packages/multiplayer/README.md)、[game-app](packages/game-app/README.md) 和 [testing](packages/testing/README.md)。
-- 玩法与线上约定见[狼人杀规则](games/werewolf/werewolf-6-9-rules.md)和[失落的城市规则](games/lost-cities/lost-cities-game-rules.md)。
+- 玩法与线上约定见[狼人杀规则入口](games/werewolf/README.md)和[失落的城市规则](games/lost-cities/lost-cities-game-rules.md)。

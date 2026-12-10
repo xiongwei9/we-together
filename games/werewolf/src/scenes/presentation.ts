@@ -1,8 +1,10 @@
 import { button, card, column, row, scroll, spacer, text, theme, type UINode } from '@we/framework';
 import type { GamePresentation, GameSceneContext } from '@we/game-app';
+import { ROLE_DECKS } from '../rules/config';
+import { isWolf } from '../rules/roles';
 import type { DeathCause, Phase, PublicEntry, Role, WerewolfAction, WerewolfPlayerView, Winner } from '../rules/types';
 
-const ROLE_NAME: Record<Role, string> = { wolf: '狼人', seer: '预言家', witch: '女巫', hunter: '猎人', villager: '平民' };
+const ROLE_NAME: Record<Role, string> = { wolf: '狼人', 'wolf-king': '狼王', seer: '预言家', witch: '女巫', hunter: '猎人', villager: '平民' };
 const PHASE_NAME: Record<Phase, string> = {
   reveal: '查看身份',
   'night-wolf': '黑夜 · 狼人行动',
@@ -23,12 +25,12 @@ const PHASE_NAME: Record<Phase, string> = {
   'pk-vote': '白天 · PK 投票',
   finished: '游戏结束',
 };
-const CAUSE_NAME: Record<DeathCause, string> = { wolf: '狼人袭击', poison: '毒药', exile: '放逐', shot: '猎人带走', explode: '自爆' };
+const CAUSE_NAME: Record<DeathCause, string> = { wolf: '狼人袭击', poison: '毒药', exile: '放逐', shot: '开枪带走', explode: '自爆' };
 const WINNER_NAME: Record<Winner, string> = { wolf: '狼人阵营胜利', good: '好人阵营胜利', draw: '平局', none: '无结果结束' };
 
 type Ctx = GameSceneContext & { view: WerewolfPlayerView };
 
-const roleColor = (r: Role): string => (r === 'wolf' ? theme.wolf : theme.good);
+const roleColor = (r: Role): string => (isWolf(r) ? theme.wolf : theme.good);
 const isNight = (p: Phase): boolean => p.startsWith('night');
 const seatOf = (ctx: Ctx, id: string): string => `${ctx.view.players.find((p) => p.playerId === id)?.seat ?? '?'}号`;
 const isAliveId = (ctx: Ctx, id: string): boolean => !!ctx.view.players.find((p) => p.playerId === id)?.alive;
@@ -37,13 +39,20 @@ function roleDesc(v: WerewolfPlayerView, role: Role): string {
   const selfSave = { never: '全程不可自救', 'first-night': '仅首夜可自救', always: '可以自救' }[v.rules.witchSelfSave];
   switch (role) {
     case 'wolf':
-      return `夜间与队友共同决定袭击一名玩家（${v.rules.wolfKill === 'majority' ? '最高票生效，平票重投一次' : '全体一致才生效'}），可空刀或自刀。${v.rules.selfExplode ? '白天发言阶段可在本卡片中自爆。' : ''}`;
+    case 'wolf-king': {
+      const vote = v.rules.wolfKill === 'majority' ? '最高票生效，平票重投一次' : '全体一致才生效';
+      const explode = v.rules.selfExplode ? '白天发言阶段可在本卡片中自爆。' : '';
+      const shot = role === 'wolf-king' ? '被狼刀、放逐或被猎人带走时可以开枪。毒杀和自爆无法触发。' : '';
+      return `夜间与队友共同决定袭击一名玩家（${vote}），可空刀或自刀。${explode}${shot}`;
+    }
     case 'seer':
       return '每晚查验一名其他存活玩家是好人还是狼人，结果仅你可见。';
     case 'witch':
       return `解药、毒药各一瓶，同一夜最多用一种；${selfSave}。解药用完后不再得知刀口。`;
-    case 'hunter':
-      return '被狼人袭击或被放逐出局时可以开枪带走一名玩家；被毒药淘汰时不能开枪。';
+    case 'hunter': {
+      const wolfKing = ROLE_DECKS[v.rules.board].includes('wolf-king') ? '、被狼王带走' : '';
+      return `被狼人袭击、被放逐${wolfKing}时可以开枪带走一名玩家。被毒药淘汰时不能开枪。`;
+    }
     case 'villager':
       return '没有夜间技能。白天通过发言和投票找出狼人。';
   }
@@ -70,19 +79,25 @@ function topBar(ctx: Ctx): UINode {
       text(PHASE_NAME[v.phase], { size: 19, weight: 'bold', maxLines: 1 }),
     ]),
     left ? text(left, { size: 20, weight: 'bold', color: theme.primary }) : null,
-    button(ctx.local.showRole ? '收起身份' : '我的身份', {
-      onPress: () => ctx.setLocal({ showRole: !ctx.local.showRole }),
-      variant: 'secondary',
-      height: 40,
-      size: 14,
-    }),
+    roleToggle(ctx),
   ]);
+}
+
+/** 展开 / 收起本人身份卡；出局后仍可查看 */
+function roleToggle(ctx: Ctx): UINode {
+  return button(ctx.local.showRole ? '收起身份' : '我的身份', {
+    onPress: () => ctx.setLocal({ showRole: !ctx.local.showRole }),
+    variant: 'secondary',
+    height: 40,
+    size: 14,
+  });
 }
 
 function roleCard(ctx: Ctx): UINode | null {
   const v = ctx.view;
   if (!v.me || !ctx.local.showRole) return null;
   const role = v.me.role;
+  const wolf = v.wolf;
   return card(
     [
       row({ justify: 'space-between' }, [
@@ -91,7 +106,7 @@ function roleCard(ctx: Ctx): UINode | null {
       ]),
       text(ROLE_NAME[role], { size: 30, weight: 'bold', color: roleColor(role) }),
       text(roleDesc(v, role), { size: 14, color: theme.muted }),
-      v.wolf ? text(`狼队友：${v.wolf.teammates.map(ctx.nameOf).join('、') || '无'}`, { size: 15, color: theme.wolf }) : null,
+      wolf ? text(`狼队友：${wolf.teammates.map((id) => id === wolf.king ? `${ctx.nameOf(id)}（狼王）` : ctx.nameOf(id)).join('、') || '无'}`, { size: 15, color: theme.wolf }) : null,
       v.seer && Object.keys(v.seer.checks).length
         ? text(
             `查验记录：${Object.entries(v.seer.checks)
@@ -279,7 +294,8 @@ function wolfPanel(ctx: Ctx): UINode {
       onSelect: select,
       badge: (id) => {
         const marks = aliveMates.filter((m) => mateChoice(m)?.id === id).map((m) => `${seatOf(ctx, m)}${mateChoice(m)!.confirmed ? '已确认' : '想刀'}`);
-        return [w.teammates.includes(id) ? '队友' : null, ...marks].filter(Boolean).join(' ') || null;
+        const teammate = id === w.king ? '狼王' : w.teammates.includes(id) ? '队友' : null;
+        return [teammate, ...marks].filter(Boolean).join(' ') || null;
       },
     }),
     spacer(1),
@@ -351,16 +367,17 @@ function seerRevealPanel(ctx: Ctx): UINode {
 
 // ---- 死亡处理 -------------------------------------------------------------
 
-function hunterPanel(ctx: Ctx): UINode {
+function shotPanel(ctx: Ctx): UINode {
   const v = ctx.view;
-  if (!v.hunter?.canShoot) return waiting(ctx, '你被毒杀出局', '被毒杀时不能开枪', '☠️');
+  if (!v.hunter?.canShoot && !v.wolfKing?.canShoot) return waiting(ctx, '你被毒杀出局', '被毒杀时不能开枪', '☠️');
+  const type = v.pendingAction === 'wolf-king' ? 'WOLF_KING_SHOOT' : 'HUNTER_SHOOT';
   return targetPanel(ctx, {
-    hint: '你已出局，可以开枪带走一名存活玩家（公开），也可以放弃',
+    hint: '你已出局，可以开枪带走一名存活玩家（公开座位，不公开身份），也可以放弃',
     can: (id) => id !== v.me?.playerId && isAliveId(ctx, id),
     confirm: '开枪',
     danger: true,
-    onConfirm: (id) => ({ type: 'HUNTER_SHOOT', targetId: id }),
-    skip: { label: '放弃开枪', action: { type: 'HUNTER_SHOOT', targetId: null } },
+    onConfirm: (id) => ({ type, targetId: id }),
+    skip: { label: '放弃开枪', action: { type, targetId: null } },
   });
 }
 
@@ -485,7 +502,7 @@ function historyLines(ctx: Ctx, entries: readonly PublicEntry[]): { title: strin
   return entries.map((e) => {
     switch (e.kind) {
       case 'night':
-        return { title: `第${e.round}夜：${e.deaths.length ? `${seats(e.deaths)} 死亡` : '平安夜'}` };
+        return { title: `第${e.round}夜：${e.deaths.length ? `${seats(e.deaths)} 死亡` : e.afterExplode ? '无其他玩家死亡' : '平安夜'}` };
       case 'sheriff':
         return {
           title: e.tied.length ? `警长竞选：${seats(e.tied)} 平票进入 PK` : e.elected ? `${seatOf(ctx, e.elected)} 当选警长` : '警徽流失，没有警长',
@@ -497,9 +514,9 @@ function historyLines(ctx: Ctx, entries: readonly PublicEntry[]): { title: strin
           detail: voteLine(ctx, e.votes) || undefined,
         };
       case 'shot':
-        return { title: `猎人 ${seatOf(ctx, e.shooter)} 开枪带走 ${seatOf(ctx, e.target)}` };
+        return { title: `${seatOf(ctx, e.shooter)} 开枪带走 ${seatOf(ctx, e.target)}` };
       case 'explode':
-        return { title: `${seatOf(ctx, e.playerId)} 自爆（狼人）` };
+        return { title: `${seatOf(ctx, e.playerId)} 自爆（${ROLE_NAME[e.role ?? 'wolf']}）` };
       case 'badge':
         return { title: e.to ? `警徽由 ${seatOf(ctx, e.from)} 移交给 ${seatOf(ctx, e.to)}` : `${seatOf(ctx, e.from)} 的警徽被撕毁` };
     }
@@ -518,7 +535,7 @@ function historyCard(ctx: Ctx, limit: number): UINode | null {
 function resultPanel(ctx: Ctx): UINode {
   const r = ctx.view.result!;
   const v = ctx.view;
-  const mine = v.me && (r.winner === 'wolf' || r.winner === 'good') ? (v.me.role === 'wolf') === (r.winner === 'wolf') : null;
+  const mine = v.me && (r.winner === 'wolf' || r.winner === 'good') ? isWolf(v.me.role) === (r.winner === 'wolf') : null;
   const nightLine = (n: (typeof r.nights)[number]): string => {
     const parts = [`刀 ${n.wolfTarget ? seatOf(ctx, n.wolfTarget) : '空'}`];
     if (n.witch) parts.push(`${n.witch.kind === 'save' ? '救' : '毒'} ${seatOf(ctx, n.witch.target)}`);
@@ -560,8 +577,7 @@ function phasePanel(ctx: Ctx): UINode {
       if (v.seer?.lastCheck) return seerRevealPanel(ctx);
       return v.pendingAction === 'seer-check' && !v.submitted ? seerPanel(ctx) : waitingNight(ctx);
     case 'hunter':
-      // 无论本批次是否有猎人，其他玩家看到的界面一致
-      return v.pendingAction === 'hunter' || v.hunter ? hunterPanel(ctx) : waiting(ctx, '技能结算中', '请等待', '⏳');
+      return v.hunter || v.wolfKing ? shotPanel(ctx) : waiting(ctx, '技能结算中', '请等待', '⏳');
     case 'badge':
       return v.pendingAction === 'badge' ? badgePanel(ctx) : waiting(ctx, '移交警徽', '出局的警长正在移交警徽', '🎖️');
     case 'sheriff-signup':
@@ -584,7 +600,11 @@ function eliminatedScreen(ctx: Ctx): UINode {
   const d = v.history.find((e) => (e.kind === 'night' && e.deaths.includes(v.me!.playerId)) || (e.kind === 'vote' && e.exiled === v.me!.playerId));
   const how = !d ? '你已出局' : d.kind === 'night' ? `你在第 ${d.round} 夜出局` : `你在第 ${d.round} 天被放逐`;
   return scroll('werewolf:out', { flex: 1, padding: [ctx.safeArea.top + 12, 16, ctx.safeArea.bottom + 16, 16], gap: 12, bg: theme.bg }, [
-    column({ gap: 2 }, [text(`第 ${v.round} 轮 · ${PHASE_NAME[v.phase]}`, { size: 13, color: theme.muted }), text('公开战况', { size: 19, weight: 'bold' })]),
+    row({ gap: 10, height: 44 }, [
+      column({ flex: 1, gap: 2 }, [text(`第 ${v.round} 轮 · ${PHASE_NAME[v.phase]}`, { size: 13, color: theme.muted }), text('公开战况', { size: 19, weight: 'bold' })]),
+      roleToggle(ctx),
+    ]),
+    roleCard(ctx),
     card(
       [
         text('你已出局', { size: 22, weight: 'bold', color: theme.danger }),
@@ -606,7 +626,7 @@ export const werewolfPresentation: GamePresentation = {
   render(raw) {
     const ctx = raw as Ctx;
     const v = ctx.view;
-    if (v.me && !v.me.alive && !v.result && !v.pendingAction && !v.hunter) return eliminatedScreen(ctx);
+    if (v.me && !v.me.alive && !v.result && !v.pendingAction && !v.hunter && !v.wolfKing) return eliminatedScreen(ctx);
     const night = isNight(v.phase);
     const day = !night && v.phase !== 'reveal' && !v.result;
     // 按阶段区分滚动位置：进入新阶段从顶部开始

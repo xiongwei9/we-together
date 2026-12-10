@@ -10,10 +10,12 @@ const PRESET_LABEL: Record<string, string> = { ideal: '理想', wifi: '普通 Wi
 
 /** 与微信入口注册相同的游戏 */
 const GAMES = [werewolfGame, lostCitiesGame];
-/** 实例数：失落的城市 2 人；月夜狼踪 6 / 9 人（一键开房时按实例数选择板子） */
+/** 一键开房时按实例数选择板子 */
 const PLAYER_COUNTS = [
   { value: 2, label: '2（失落的城市）' },
   { value: 6, label: '6（月夜狼踪预女局）' },
+  { value: 7, label: '7（月夜狼踪预女猎局）' },
+  { value: 8, label: '8（月夜狼踪狼王预女猎局）' },
   { value: 9, label: '9（月夜狼踪预女猎局）' },
 ];
 
