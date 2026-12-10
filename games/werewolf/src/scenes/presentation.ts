@@ -4,9 +4,10 @@ import { ROLE_DECKS } from '../rules/config';
 import { isWolf } from '../rules/roles';
 import type { DeathCause, Phase, PublicEntry, Role, WerewolfAction, WerewolfPlayerView, Winner } from '../rules/types';
 
-const ROLE_NAME: Record<Role, string> = { wolf: '狼人', 'wolf-king': '狼王', seer: '预言家', witch: '女巫', hunter: '猎人', villager: '平民' };
+const ROLE_NAME: Record<Role, string> = { wolf: '狼人', 'wolf-king': '狼王', seer: '预言家', witch: '女巫', hunter: '猎人', idiot: '白痴', guard: '守卫', villager: '平民' };
 const PHASE_NAME: Record<Phase, string> = {
   reveal: '查看身份',
+  'night-guard': '黑夜 · 守卫行动',
   'night-wolf': '黑夜 · 狼人行动',
   'night-witch': '黑夜 · 女巫行动',
   'night-seer': '黑夜 · 预言家行动',
@@ -52,6 +53,12 @@ function roleDesc(v: WerewolfPlayerView, role: Role): string {
     case 'hunter': {
       const wolfKing = ROLE_DECKS[v.rules.board].includes('wolf-king') ? '、被狼王带走' : '';
       return `被狼人袭击、被放逐${wolfKing}时可以开枪带走一名玩家。被毒药淘汰时不能开枪。`;
+    }
+    case 'idiot':
+      return '没有夜间技能。白天被投票放逐时翻牌免于出局，此后保留发言，但不能投票、也不能再被投票。被狼刀、毒杀或开枪带走时正常出局。';
+    case 'guard': {
+      const both = v.rules.guardSave === 'die' ? '与女巫解药救同一人时目标仍会死亡（奶穿）' : '与女巫解药救同一人时目标存活';
+      return `每晚守护一名存活玩家，抵消当晚狼刀；可自守、可空守，不能连续两晚守同一人，不能防毒。${both}。`;
     }
     case 'villager':
       return '没有夜间技能。白天通过发言和投票找出狼人。';
@@ -116,6 +123,8 @@ function roleCard(ctx: Ctx): UINode | null {
           )
         : null,
       v.witch ? text(`解药：${v.witch.antidote ? '可用' : '已用'}　毒药：${v.witch.poison ? '可用' : '已用'}`, { size: 14 }) : null,
+      v.guard?.lastTarget ? text(`最近守护：${seatOf(ctx, v.guard.lastTarget)}`, { size: 14 }) : null,
+      v.idiot === v.me.playerId ? text('你已翻牌：不能再投票，也不能被投票', { size: 14, color: theme.primary }) : null,
       explodeControl(ctx),
     ],
     { borderColor: roleColor(role) },
@@ -148,7 +157,7 @@ function playerGrid(
         v.players.slice(i, i + 2).map((p) => {
           const canSelect = !!options.selectable?.(p.playerId);
           const selected = options.selected === p.playerId;
-          const badge = [v.sheriff === p.playerId ? '警长' : null, v.speech?.current === p.playerId ? '发言中' : null, options.badge?.(p.playerId) ?? null]
+          const badge = [v.sheriff === p.playerId ? '警长' : null, v.idiot === p.playerId ? '白痴' : null, v.speech?.current === p.playerId ? '发言中' : null, options.badge?.(p.playerId) ?? null]
             .filter(Boolean)
             .join(' ');
           const isMe = p.playerId === v.me?.playerId;
@@ -253,6 +262,17 @@ function revealPanel(ctx: Ctx): UINode {
     text(`已确认 ${v.confirmedCount}/${v.players.length}`, { align: 'center', color: theme.muted }),
     button(done ? '已确认，等待其他玩家' : '我已记住身份', { onPress: done ? undefined : () => submit(ctx, { type: 'CONFIRM_ROLE' }), height: 56 }),
   ]);
+}
+
+function guardPanel(ctx: Ctx): UINode {
+  const last = ctx.view.guard?.lastTarget ?? null;
+  return targetPanel(ctx, {
+    hint: last ? `选择今晚守护的玩家（可自守；昨晚守护了 ${seatOf(ctx, last)}，今晚不能再守）` : '选择今晚守护的玩家（可自守）',
+    can: (id) => isAliveId(ctx, id) && id !== last,
+    confirm: '守护',
+    onConfirm: (id) => ({ type: 'GUARD_PROTECT', targetId: id }),
+    skip: { label: '今晚空守', action: { type: 'GUARD_PROTECT', targetId: null } },
+  });
 }
 
 function wolfPanel(ctx: Ctx): UINode {
@@ -510,7 +530,9 @@ function historyLines(ctx: Ctx, entries: readonly PublicEntry[]): { title: strin
         };
       case 'vote':
         return {
-          title: `第${e.round}天${e.pk ? ' PK' : ''}：${e.tied.length ? `${seats(e.tied)} 平票进入 PK` : e.exiled ? `${seatOf(ctx, e.exiled)} 被放逐` : '无人放逐'}`,
+          title: `第${e.round}天${e.pk ? ' PK' : ''}：${
+            e.tied.length ? `${seats(e.tied)} 平票进入 PK` : e.idiot ? `${seatOf(ctx, e.idiot)} 翻牌为白痴，免于放逐` : e.exiled ? `${seatOf(ctx, e.exiled)} 被放逐` : '无人放逐'
+          }`,
           detail: voteLine(ctx, e.votes) || undefined,
         };
       case 'shot':
@@ -538,6 +560,7 @@ function resultPanel(ctx: Ctx): UINode {
   const mine = v.me && (r.winner === 'wolf' || r.winner === 'good') ? isWolf(v.me.role) === (r.winner === 'wolf') : null;
   const nightLine = (n: (typeof r.nights)[number]): string => {
     const parts = [`刀 ${n.wolfTarget ? seatOf(ctx, n.wolfTarget) : '空'}`];
+    if (n.guard !== undefined) parts.unshift(`守 ${n.guard ? seatOf(ctx, n.guard) : '空'}`);
     if (n.witch) parts.push(`${n.witch.kind === 'save' ? '救' : '毒'} ${seatOf(ctx, n.witch.target)}`);
     if (n.seer) parts.push(`验 ${seatOf(ctx, n.seer.target)}${n.seer.team === 'wolf' ? '狼' : '好'}`);
     return `第${n.round}夜：${parts.join('，')}`;
@@ -569,6 +592,8 @@ function phasePanel(ctx: Ctx): UINode {
   switch (v.phase) {
     case 'reveal':
       return revealPanel(ctx);
+    case 'night-guard':
+      return v.pendingAction === 'guard' && !v.submitted ? guardPanel(ctx) : waitingNight(ctx);
     case 'night-wolf':
       return v.pendingAction === 'wolf-vote' && v.wolf ? wolfPanel(ctx) : waitingNight(ctx);
     case 'night-witch':

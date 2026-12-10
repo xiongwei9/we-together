@@ -4,8 +4,8 @@ import { SPEECH_PHASES, VOTE_PHASES, alive, reduce, validate } from './engine';
 import type { Phase, Role, WerewolfAction, WerewolfConfig, WerewolfEvent, WerewolfPlayerView, WerewolfState, Winner } from './types';
 import { projectView } from './view';
 
-/** 基础规则见 werewolf-6-9-rules.md，7／8 人板子见 werewolf-7-11-rules.md。 */
-const RULES_VERSION = 'werewolf-6-7-8-9-v1.1';
+/** 基础规则见 werewolf-6-9-rules.md，7／8／10／11 人板子见 werewolf-7-11-rules.md。 */
+const RULES_VERSION = 'werewolf-6-11-v1.1';
 
 // ---- 解析 ---------------------------------------------------------------
 
@@ -23,6 +23,7 @@ function parseAction(raw: unknown): WerewolfAction | null {
     case 'SKIP_SPEECH':
     case 'EXPLODE':
       return { type: a.type };
+    case 'GUARD_PROTECT':
     case 'WOLF_SELECT':
     case 'WOLF_VOTE':
     case 'HUNTER_SHOOT':
@@ -80,6 +81,8 @@ function timerSpec(s: WerewolfState): TimerSpec | null {
   // 不计时：所有发言阶段都不限时
   if (s.config.speechSec === 0 && SPEECH_PHASES.includes(s.phase)) return null;
   switch (s.phase) {
+    case 'night-guard':
+      return hasAlive('guard') ? hidden(t.guardMs, 'act') : hidden(fakeDelay(s), 'fake');
     case 'night-wolf':
       return s.wolfRevote ? hidden(t.wolfRevoteMs, 'revote') : hidden(t.wolfMs, 'vote');
     case 'night-witch':
@@ -111,6 +114,7 @@ function timerSpec(s: WerewolfState): TimerSpec | null {
 // ---- 播报（只使用公开信息） -------------------------------------------------
 
 const PHASE_TEXT: Partial<Record<Phase, string>> = {
+  'night-guard': '天黑请闭眼。守卫请睁眼，请选择今晚要守护的玩家。',
   'night-wolf': '天黑请闭眼。狼人请睁眼，请选择今晚要袭击的玩家。',
   'night-witch': '狼人请闭眼。女巫请睁眼。',
   'night-seer': '女巫请闭眼。预言家请睁眼，请选择要查验的玩家。',
@@ -149,6 +153,8 @@ function announce(prev: WerewolfState | null, next: WerewolfState, events: reado
         const speak = SPEECH_TEXT[e.phase];
         const speaker = next.speech ? next.speech.order[next.speech.index] : undefined;
         if (speak && e.phase === next.phase && speaker) out.push(`请 ${seat([speaker])} ${speak}。`);
+        // 含守卫的板子由守卫阶段播报天黑
+        else if (e.phase === 'night-wolf' && ROLE_DECKS[next.config.board].includes('guard')) out.push('守卫请闭眼。狼人请睁眼，请选择今晚要袭击的玩家。');
         else if (PHASE_TEXT[e.phase]) out.push(PHASE_TEXT[e.phase]!);
         break;
       }
@@ -167,6 +173,9 @@ function announce(prev: WerewolfState | null, next: WerewolfState, events: reado
         break;
       case 'exile':
         out.push(e.playerId ? `${seat([e.playerId])} 被放逐。` : '无人被放逐。');
+        break;
+      case 'idiot':
+        out.push(`${seat([e.playerId])} 翻牌，身份是白痴，免于放逐。`);
         break;
       case 'shot':
         out.push(`${seat([e.shooter])} 开枪，${seat([e.target])} 被带走。`);
@@ -223,6 +232,9 @@ function createInitialState(ctx: GameContext<WerewolfConfig>): WerewolfState {
     seats,
     players,
     confirmed: [],
+    guardTarget: null,
+    guardLast: null,
+    guardActed: false,
     wolfVotes: {},
     wolfIntents: {},
     wolfRevote: null,
@@ -233,6 +245,7 @@ function createInitialState(ctx: GameContext<WerewolfConfig>): WerewolfState {
     seerLastCheck: null,
     seerActed: false,
     nightDeaths: null,
+    idiotRevealed: null,
     sheriff: null,
     sheriffElectionDone: false,
     signups: {},

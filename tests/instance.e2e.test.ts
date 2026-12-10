@@ -78,7 +78,7 @@ async function finishDay(devices: { inst: GameInstance }[], run: (ms: number) =>
 }
 
 describe('单页面独立游戏实例（共享 Canvas UI）', () => {
-  it.each([6, 7, 8] as const)('%i 人通过 Canvas 开房、加入、准备、开始与身份确认，并由 Bot 走完整局', async (board) => {
+  it.each([6, 7, 8, 10, 11] as const)('%i 人通过 Canvas 开房、加入、准备、开始与身份确认，并由 Bot 走完整局', async (board) => {
     const { devices, run, clock, network } = await setup(3, 'ideal', board);
     const [host, p2] = devices as [(typeof devices)[0], (typeof devices)[0]];
 
@@ -133,20 +133,32 @@ describe('单页面独立游戏实例（共享 Canvas UI）', () => {
       click(d, '我已记住身份');
     }
     await run(500);
-    expect(view(host)?.phase).toBe('night-wolf');
-    const hunters = devices.filter((d) => view(d)?.me?.role === 'hunter');
-    expect(hunters).toHaveLength(board === 6 ? 0 : 1);
-
-    // 狼人选择目标：可选任意存活玩家（含自刀）；队友的意向选择实时显示
-    const wolves = devices.filter((d) => !!view(d)?.wolf);
-    expect(wolves).toHaveLength(2);
-    const [wa, wb] = wolves as [(typeof devices)[0], (typeof devices)[0]];
     const room = host.inst.getStatus().client.room!;
     const nameOf = (id: string): string => {
       const p = room.players.find((x) => x.playerId === id)!;
       return `${p.seat}号 ${p.nickname}`;
     };
     const idOf = (d: (typeof devices)[0]): string => d.inst.getStatus().client.playerId!;
+    if (board === 11) {
+      // 守卫先于狼人行动：通过 Canvas 自守
+      expect(view(host)?.phase).toBe('night-guard');
+      expect(host.platform.announcements).toContain('天黑请闭眼。守卫请睁眼，请选择今晚要守护的玩家。');
+      const guard = devices.find((d) => view(d)?.me?.role === 'guard')!;
+      click(guard, nameOf(idOf(guard)));
+      await run(100);
+      click(guard, /^守护$/);
+      await run(300);
+      expect(view(guard)?.guard).toEqual({ lastTarget: idOf(guard) });
+    }
+    expect(view(host)?.phase).toBe('night-wolf');
+    const hunters = devices.filter((d) => view(d)?.me?.role === 'hunter');
+    expect(hunters).toHaveLength(board === 6 ? 0 : 1);
+    expect(devices.filter((d) => view(d)?.me?.role === 'idiot')).toHaveLength(board === 10 ? 1 : 0);
+
+    // 狼人选择目标：可选任意存活玩家（含自刀）；队友的意向选择实时显示
+    const wolves = devices.filter((d) => !!view(d)?.wolf);
+    expect(wolves).toHaveLength(board >= 10 ? 3 : 2);
+    const [wa, wb] = wolves as [(typeof devices)[0], (typeof devices)[0]];
     const victimId = board === 8 ? idOf(hunters[0]!) : view(wa)!.players.find((p) => p.playerId !== idOf(wa) && p.playerId !== idOf(wb))!.playerId;
     const tile = (d: (typeof devices)[0], id: string) => d.inst.debug!.ui()!.pressables().find((x) => x.label.startsWith(nameOf(id)));
     await run(100);

@@ -17,6 +17,8 @@ const PLAYER_COUNTS = [
   { value: 7, label: '7（月夜狼踪预女猎局）' },
   { value: 8, label: '8（月夜狼踪狼王预女猎局）' },
   { value: 9, label: '9（月夜狼踪预女猎局）' },
+  { value: 10, label: '10（月夜狼踪预女猎白局）' },
+  { value: 11, label: '11（月夜狼踪狼王预女猎守局）' },
 ];
 
 /** 联机方式：联网对应 Web 版，局域网对应微信版 */

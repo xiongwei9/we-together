@@ -26,6 +26,10 @@ export const alive = (s: WerewolfState): string[] => order(s).filter((id) => s.p
 const isAlive = (s: WerewolfState, id: string | null | undefined): id is string => !!id && !!s.players[id]?.alive;
 const livingWolves = (s: WerewolfState): string[] => alive(s).filter((id) => isWolf(s.players[id]!.role));
 const bySeat = (s: WerewolfState, ids: readonly string[]): string[] => [...ids].sort((a, b) => s.seats[a]! - s.seats[b]!);
+const hasGuard = (s: WerewolfState): boolean => ROLE_DECKS[s.config.board].includes('guard');
+/** 放逐投票的投票人与可投对象：已翻牌的白痴既不能投票也不能被投 */
+const exileVoters = (s: WerewolfState, exclude: readonly string[] = []): string[] =>
+  alive(s).filter((id) => id !== s.idiotRevealed && !exclude.includes(id));
 
 export const currentSpeaker = (s: WerewolfState): string | null =>
   SPEECH_PHASES.includes(s.phase) && s.speech ? (s.speech.order[s.speech.index] ?? null) : null;
@@ -111,6 +115,9 @@ function kill(s: WerewolfState, id: string, cause: DeathCause, at: 'night' | 'da
 
 function startNight(s: WerewolfState, ev: Events): void {
   s.round++;
+  s.guardLast = s.guardTarget;
+  s.guardTarget = null;
+  s.guardActed = false;
   s.wolfVotes = {};
   s.wolfIntents = {};
   s.wolfRevote = null;
@@ -127,7 +134,8 @@ function startNight(s: WerewolfState, ev: Events): void {
   s.batch = null;
   s.skipDayTalk = false;
   s.cycleHadDeath = false;
-  enter(s, 'night-wolf', ev);
+  // 守卫已出局时照常进入守卫阶段，由隐藏计时随机推进
+  enter(s, hasGuard(s) ? 'night-guard' : 'night-wolf', ev);
 }
 
 /** 白天结束：防御性胜负检查 + 连续无死亡计数，然后入夜 */
@@ -172,11 +180,16 @@ function resolveNight(s: WerewolfState, ev: Events): void {
   const causes = new Map<string, DeathCause[]>();
   const add = (id: string, c: DeathCause): void => void causes.set(id, [...(causes.get(id) ?? []), c]);
   const w = s.witchAction;
-  if (s.wolfTarget && w?.kind !== 'save') add(s.wolfTarget, 'wolf');
+  const saved = w?.kind === 'save';
+  const guarded = s.wolfTarget !== null && s.guardTarget === s.wolfTarget;
+  // 守护与解药同救一人时按房规：奶穿则两者抵消，目标仍死于狼刀
+  const blocked = guarded && saved ? s.config.guardSave === 'live' : guarded || saved;
+  if (s.wolfTarget && !blocked) add(s.wolfTarget, 'wolf');
   if (w?.kind === 'poison' && w.target) add(w.target, 'poison');
   s.nightDeaths = bySeat(s, [...causes.keys()]).map((id) => ({ id, causes: causes.get(id)! }));
   s.nightLog.push({
     round: s.round,
+    ...(hasGuard(s) && { guard: s.guardTarget }),
     wolfTarget: s.wolfTarget,
     witch: w?.kind === 'save' && s.wolfTarget ? { kind: 'save', target: s.wolfTarget } : w?.kind === 'poison' && w.target ? { kind: 'poison', target: w.target } : null,
     seer: s.seerLastCheck ? { target: s.seerLastCheck, team: s.seerChecks[s.seerLastCheck]! } : null,
@@ -322,9 +335,9 @@ function speechDone(s: WerewolfState, phase: Phase, ev: Events): void {
       return beginVote(s, 'sheriff-pk-vote', voters, s.candidates, ev);
     }
     case 'day-speech':
-      return beginVote(s, 'day-vote', alive(s), alive(s), ev);
+      return beginVote(s, 'day-vote', exileVoters(s), exileVoters(s), ev);
     case 'pk-speech': {
-      const voters = others(s.candidates);
+      const voters = exileVoters(s, s.candidates);
       if (voters.length) return beginVote(s, 'pk-vote', voters, s.candidates, ev);
       // 没有合法投票人：本轮无人出局
       s.publicHistory.push({ kind: 'vote', round: s.round, pk: true, sheriff: s.sheriff, votes: {}, exiled: null, tied: [] });
@@ -370,6 +383,7 @@ function resolveVote(s: WerewolfState, ev: Events): void {
     ev.push({ type: 'pk', candidates: tied, sheriff: false });
     return beginSpeech(s, 'pk-speech', tied, ev);
   }
+  if (exiled && s.players[exiled]!.role === 'idiot') return revealIdiot(s, exiled, ev);
   ev.push({ type: 'exile', playerId: exiled });
   if (!exiled) return endDay(s, ev);
   kill(s, exiled, 'exile', 'day');
@@ -382,6 +396,24 @@ function resolveVote(s: WerewolfState, ev: Events): void {
     lastWords: [exiled],
   };
   continueBatch(s, ev);
+}
+
+/** 白痴被投出：翻牌免于放逐，没有遗言和技能阶段，直接入夜（§4.2） */
+function revealIdiot(s: WerewolfState, idiot: string, ev: Events): void {
+  const entry = s.publicHistory.at(-1)!;
+  if (entry.kind === 'vote') {
+    entry.exiled = null;
+    entry.idiot = idiot;
+  }
+  s.idiotRevealed = idiot;
+  ev.push({ type: 'idiot', playerId: idiot });
+  if (s.sheriff === idiot) {
+    // 翻牌的白痴失去投票权，警徽随即撕毁，不进入移交
+    s.publicHistory.push({ kind: 'badge', round: s.round, from: idiot, to: null });
+    s.sheriff = null;
+    ev.push({ type: 'badge', to: null });
+  }
+  endDay(s, ev);
 }
 
 // ---- 警长 ---------------------------------------------------------------
@@ -426,6 +458,14 @@ export function validate(s: WerewolfState, a: WerewolfAction, actor: string, has
     case 'CONFIRM_ROLE':
       if (!phaseIs('reveal')) return no('WRONG_PHASE');
       return s.confirmed.includes(actor) ? no('ALREADY_SUBMITTED') : ok;
+    case 'GUARD_PROTECT': {
+      if (!phaseIs('night-guard')) return no('WRONG_PHASE');
+      const bad = aliveWith(me.role === 'guard');
+      if (bad) return bad;
+      if (s.guardActed) return no('ALREADY_SUBMITTED');
+      if (a.targetId !== null && (!isAlive(s, a.targetId) || a.targetId === s.guardLast)) return no('BAD_TARGET');
+      return ok;
+    }
     case 'WOLF_SELECT':
     case 'WOLF_VOTE': {
       if (!phaseIs('night-wolf')) return no('WRONG_PHASE');
@@ -513,6 +553,11 @@ export function reduce(prev: WerewolfState, a: WerewolfAction, actor: string): {
     case 'CONFIRM_ROLE':
       s.confirmed.push(actor);
       if (s.confirmed.length === Object.keys(s.players).length) startNight(s, ev);
+      break;
+    case 'GUARD_PROTECT':
+      s.guardTarget = a.targetId;
+      s.guardActed = true;
+      enter(s, 'night-wolf', ev);
       break;
     case 'WOLF_SELECT':
       s.wolfIntents[actor] = a.targetId;
@@ -623,6 +668,8 @@ function explode(s: WerewolfState, wolf: string, ev: Events): void {
 
 function timeout(s: WerewolfState, ev: Events): void {
   switch (s.phase) {
+    case 'night-guard':
+      return enter(s, 'night-wolf', ev);
     case 'night-wolf':
       return resolveWolves(s, ev);
     case 'night-witch':

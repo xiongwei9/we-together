@@ -11,7 +11,7 @@
 | 产品名、运行时依赖、预设昵称、昵称显示过滤、关于页 | [合规测试](../tests/compliance.test.ts) |
 | 消息去重、ACK 丢失、分片、重发 | [可靠层测试](../packages/multiplayer/tests/reliable.test.ts) |
 | 房间发现、可选密码、命令幂等、旧阶段与旧会话 | [发现测试](../tests/discovery.test.ts)、[命令测试](../tests/commands.test.ts)、[完整对局](../tests/match.e2e.test.ts) |
-| 6–8 实例 Canvas 对局、8 人局连锁开枪、Storage 隔离、房主切后台 | [实例测试](../tests/instance.e2e.test.ts) |
+| 6–11 实例 Canvas 对局、8 人局连锁开枪、11 人局守卫守护、Storage 隔离、房主切后台 | [实例测试](../tests/instance.e2e.test.ts) |
 | 中继编号与限速、房间号加入、短时断线后的编号恢复 | [Hub 单测](../apps/server/tests/hub.test.ts)、[中继对局](../apps/server/tests/relay.e2e.test.ts) |
 | Web 服务端开房、房主关页后保留对局、按原身份恢复并完成结算 | [联网 Canvas 测试](../apps/server/tests/online-app.e2e.test.ts) |
 | Web 恢复时区分房间失效和投递失败，确认失效后清除旧记录 | [联网 Canvas 测试](../apps/server/tests/online-app.e2e.test.ts) |

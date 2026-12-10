@@ -16,15 +16,21 @@ const ROLES9: Record<number, Role> = { 1: 'wolf', 2: 'wolf', 3: 'wolf', 4: 'seer
 // 8 人局：a 普狼；b 狼王；c 预言家；d 女巫；f 猎人；e,g,h 平民
 const IDS8 = IDS9.slice(0, 8);
 const ROLES8: Record<number, Role> = { ...ROLES7, 2: 'wolf-king', 8: 'villager' };
+// 10 人局：a,b,c 狼；d 预言家；e 女巫；f 猎人；g,h,i 平民；j 白痴
+const IDS10 = [...IDS9, 'j'];
+const ROLES10: Record<number, Role> = { ...ROLES9, 10: 'idiot' };
+// 11 人局：a,c 普狼；b 狼王；d 预言家；e 女巫；f 猎人；g,h,i,j 平民；k 守卫
+const IDS11 = [...IDS10, 'k'];
+const ROLES11: Record<number, Role> = { ...ROLES9, 2: 'wolf-king', 10: 'villager', 11: 'guard' };
 
 function fresh(board: WerewolfConfig['board'] = 6, patch: Partial<WerewolfConfig> = {}, seed = new Uint8Array(32)): S {
-  const ids = { 6: IDS6, 7: IDS7, 8: IDS8, 9: IDS9 }[board];
+  const ids = { 6: IDS6, 7: IDS7, 8: IDS8, 9: IDS9, 10: IDS10, 11: IDS11 }[board];
   return R.createInitialState({
     matchId: 'm1',
     players: ids.map((playerId, i) => ({ playerId, seat: i + 1 })),
     config: { ...R.defaultConfig, board, ...patch },
     seed,
-    fixture: { rolesBySeat: { 6: ROLES6, 7: ROLES7, 8: ROLES8, 9: ROLES9 }[board] },
+    fixture: { rolesBySeat: { 6: ROLES6, 7: ROLES7, 8: ROLES8, 9: ROLES9, 10: ROLES10, 11: ROLES11 }[board] },
   });
 }
 
@@ -46,8 +52,12 @@ const aliveIds = (s: S): string[] => Object.keys(s.players).filter((id) => s.pla
 const roleAlive = (s: S, role: Role): string[] => aliveIds(s).filter((id) => s.players[id]!.role === role);
 const confirmAll = (s: S): S => Object.keys(s.players).reduce((x, id) => act(x, id, { type: 'CONFIRM_ROLE' }), s);
 
-/** 走完一夜：狼人一致投票、女巫行动、预言家查验（存活角色操作，已出局角色等待隐藏延时） */
-function night(s: S, o: { kill?: string | null; witch?: WerewolfAction; check?: string } = {}): S {
+/** 走完一夜：守卫守护、狼人一致投票、女巫行动、预言家查验（存活角色操作，已出局角色等待隐藏延时） */
+function night(s: S, o: { guard?: string | null; kill?: string | null; witch?: WerewolfAction; check?: string } = {}): S {
+  if (s.phase === 'night-guard') {
+    const guard = roleAlive(s, 'guard')[0];
+    s = guard ? act(s, guard, { type: 'GUARD_PROTECT', targetId: o.guard ?? null }) : timeout(s);
+  }
   expect(s.phase).toBe('night-wolf');
   for (const w of [...roleAlive(s, 'wolf'), ...roleAlive(s, 'wolf-king')]) s = act(s, w, { type: 'WOLF_VOTE', targetId: o.kill ?? null });
   expect(s.phase).toBe('night-witch');
@@ -80,7 +90,7 @@ function voteAll(s: S, votes: Record<string, string | null> = {}): S {
 describe('发牌与配置', () => {
   it('Fisher–Yates：各板子角色数量固定、相同种子可重现、分布均匀', () => {
     const seed = Uint8Array.from({ length: 32 }, (_, i) => i * 7);
-    for (const board of [6, 7, 8, 9] as const) {
+    for (const board of [6, 7, 8, 9, 10, 11] as const) {
       const deck = ROLE_DECKS[board];
       expect(seededShuffle(deck, seed)).toEqual(seededShuffle(deck, seed));
       let wolves = 0;
@@ -96,6 +106,8 @@ describe('发牌与配置', () => {
     expect([...ROLE_DECKS[7]].sort()).toEqual(['hunter', 'seer', 'villager', 'villager', 'witch', 'wolf', 'wolf']);
     expect([...ROLE_DECKS[8]].sort()).toEqual(['hunter', 'seer', 'villager', 'villager', 'villager', 'witch', 'wolf', 'wolf-king']);
     expect([...ROLE_DECKS[9]].sort()).toEqual(['hunter', 'seer', 'villager', 'villager', 'villager', 'witch', 'wolf', 'wolf', 'wolf']);
+    expect([...ROLE_DECKS[10]].sort()).toEqual(['hunter', 'idiot', 'seer', 'villager', 'villager', 'villager', 'witch', 'wolf', 'wolf', 'wolf']);
+    expect([...ROLE_DECKS[11]].sort()).toEqual(['guard', 'hunter', 'seer', 'villager', 'villager', 'villager', 'villager', 'witch', 'wolf', 'wolf', 'wolf-king']);
   });
 
   it('人数由板子决定；人数不符时不能开局', () => {
@@ -103,6 +115,8 @@ describe('发牌与配置', () => {
     expect(R.playerCount({ ...R.defaultConfig, board: 7 })).toEqual({ min: 7, max: 7 });
     expect(R.playerCount({ ...R.defaultConfig, board: 8 })).toEqual({ min: 8, max: 8 });
     expect(R.playerCount({ ...R.defaultConfig, board: 9 })).toEqual({ min: 9, max: 9 });
+    expect(R.playerCount({ ...R.defaultConfig, board: 10 })).toEqual({ min: 10, max: 10 });
+    expect(R.playerCount({ ...R.defaultConfig, board: 11 })).toEqual({ min: 11, max: 11 });
     expect(() =>
       R.createInitialState({ matchId: 'm', players: IDS6.map((playerId, i) => ({ playerId, seat: i + 1 })), config: { ...R.defaultConfig, board: 9 }, seed: new Uint8Array(32) }),
     ).toThrow();
@@ -128,7 +142,15 @@ describe('发牌与配置', () => {
     expect(R.validateConfig(c).ok).toBe(true);
     expect(R.setRuleOption(c, 'board', '7')).toMatchObject({ board: 7 });
     expect(R.setRuleOption(c, 'board', '8')).toMatchObject({ board: 8 });
-    expect(R.setRuleOption(c, 'board', '10')).toBeNull();
+    expect(R.setRuleOption(c, 'board', '11')).toMatchObject({ board: 11 });
+    expect(R.setRuleOption(c, 'board', '12')).toBeNull();
+    // 同守同救只在含守卫的板子中展示
+    expect(R.ruleOptions(c).some((o) => o.key === 'guardSave')).toBe(false);
+    const c11 = R.setRuleOption(c, 'board', '11')!;
+    expect(R.ruleOptions(c11).find((o) => o.key === 'guardSave')).toMatchObject({ value: 'die' });
+    expect(R.setRuleOption(c11, 'guardSave', 'live')).toMatchObject({ guardSave: 'live' });
+    expect(R.setRuleOption(c11, 'guardSave', 'maybe')).toBeNull();
+    expect(R.validateConfig({ ...c11, guardSave: 'maybe' }).ok).toBe(false);
     expect(R.validateConfig({ ...c, board: '7' }).ok).toBe(false);
     expect(R.setRuleOption(c, 'nope', 'on')).toBeNull();
     expect(R.validateConfig({ ...c, speechSec: 45 }).ok).toBe(false);
@@ -721,6 +743,203 @@ describe('8 人局狼王', () => {
     expect(s.deaths.b?.causes).toEqual(['explode']);
     expect(s.publicHistory.at(-1)).toEqual({ kind: 'night', round: 1, deaths: [], afterExplode: true });
     expect(R.announce(s, s, result.events).some((l) => l.endsWith('昨晚无其他玩家死亡。'))).toBe(true);
+  });
+});
+
+describe('10 人局白痴', () => {
+  /** 白天放逐白痴 j：其余玩家弃票 */
+  const exileIdiot = (s: S, votes: Record<string, string> = { a: 'j', b: 'j' }): { state: S; lines: readonly string[] } => {
+    s = speakAll(s);
+    let lines: readonly string[] = [];
+    for (const v of s.voters) {
+      const prev = s;
+      const r = R.reduce(s, { type: 'VOTE', targetId: votes[v] ?? null }, ctx(s, v));
+      s = r.state;
+      lines = R.announce(prev, s, r.events);
+    }
+    return { state: s, lines };
+  };
+
+  it('T26 白痴被放逐时翻牌免于出局：无遗言、无技能阶段，直接入夜', () => {
+    const { state: s, lines } = exileIdiot(night(confirmAll(fresh(10))));
+    expect(s.players.j!.alive).toBe(true);
+    expect(s.phase).toBe('night-wolf');
+    expect(s.idiotRevealed).toBe('j');
+    expect(s.publicHistory.at(-1)).toMatchObject({ kind: 'vote', exiled: null, idiot: 'j' });
+    expect(lines).toContain('10号 翻牌，身份是白痴，免于放逐。');
+    expect(lines.some((l) => l.includes('被放逐。'))).toBe(false);
+    for (const id of IDS10) expect(projectView(s, id).idiot).toBe('j');
+  });
+
+  it('T27 已翻牌白痴保留发言，但不能投票、也不能被投票（含 PK）', () => {
+    let s = exileIdiot(night(confirmAll(fresh(10)))).state;
+    s = night(s);
+    expect(s.phase).toBe('day-speech');
+    expect(s.speech!.order).toContain('j');
+    s = speakAll(s);
+    expect(s.voters).not.toContain('j');
+    expect(s.voteTargets).not.toContain('j');
+    expect(code(s, 'j', { type: 'VOTE', targetId: 'a' })).toBe('FORBIDDEN');
+    expect(code(s, 'a', { type: 'VOTE', targetId: 'j' })).toBe('BAD_TARGET');
+    expect(projectView(s, 'j').vote).toBeNull();
+    // 平票进入 PK：白痴同样没有 PK 投票权
+    s = voteAll(s, { a: 'g', b: 'h' });
+    s = speakAll(s);
+    expect(s.phase).toBe('pk-vote');
+    expect(s.voters).not.toContain('j');
+  });
+
+  it('T28 其余神职全部出局，已翻牌白痴仍计入神职，游戏继续', () => {
+    let s = exileIdiot(night(confirmAll(fresh(10)))).state;
+    for (const id of ['d', 'e', 'f']) s.players[id]!.alive = false;
+    s = night(s);
+    expect(s.result).toBeNull();
+    expect(s.phase).toBe('day-speech');
+  });
+
+  it('T29 白痴翻牌不算死亡，连续三个完整昼夜无人死亡时无结果结束', () => {
+    let s = exileIdiot(night(confirmAll(fresh(10)))).state;
+    expect(s.quietCycles).toBe(1);
+    for (let i = 0; i < 2; i++) s = voteAll(speakAll(night(s)));
+    expect(s.result).toEqual({ winner: 'none' });
+  });
+
+  it('T34 白痴警长被投出翻牌：警徽撕毁，不进入移交', () => {
+    let s = night(confirmAll(fresh(10, { sheriff: true })));
+    for (const id of IDS10) s = act(s, id, { type: 'SHERIFF_SIGNUP', join: id === 'j' });
+    expect(s.sheriff).toBe('j');
+    s = act(s, 'j', { type: 'SHERIFF_ORDER', dir: 'cw' });
+    s = exileIdiot(s).state;
+    expect(s.sheriff).toBeNull();
+    expect(s.phase).toBe('night-wolf');
+    expect(s.publicHistory.at(-1)).toEqual({ kind: 'badge', round: 1, from: 'j', to: null });
+  });
+
+  it('白痴被狼刀、毒杀或开枪带走时正常出局（翻牌前后均如此）', () => {
+    expect(skipHunter(night(confirmAll(fresh(10)), { kill: 'j' })).players.j!.alive).toBe(false);
+    const poisoned = skipHunter(night(confirmAll(fresh(10)), { witch: { type: 'WITCH_ACTION', action: 'poison', targetId: 'j' } }));
+    expect(poisoned.deaths.j?.causes).toEqual(['poison']);
+    const flipped = exileIdiot(night(confirmAll(fresh(10)))).state;
+    expect(skipHunter(night(flipped, { kill: 'j' })).players.j!.alive).toBe(false);
+    let s = night(flipped, { kill: 'f' });
+    s = act(s, 'f', { type: 'HUNTER_SHOOT', targetId: 'j' });
+    expect(s.players.j!.alive).toBe(false);
+  });
+
+  it('PK 中被投出的白痴同样翻牌免死', () => {
+    let s = voteAll(speakAll(night(confirmAll(fresh(10)))), { a: 'j', b: 'g' });
+    s = speakAll(s);
+    expect(s.phase).toBe('pk-vote');
+    s = voteAll(s, { a: 'j' });
+    expect(s.players.j!.alive).toBe(true);
+    expect(s.idiotRevealed).toBe('j');
+    expect(s.publicHistory.at(-1)).toMatchObject({ kind: 'vote', pk: true, exiled: null, idiot: 'j' });
+  });
+
+  it('白痴不能主动翻牌：没有对应指令，警长竞选中当选也不触发翻牌', () => {
+    expect(R.parseCommand({ type: 'IDIOT_REVEAL' })).toBeNull();
+    let s = night(confirmAll(fresh(10, { sheriff: true })));
+    for (const id of IDS10) s = act(s, id, { type: 'SHERIFF_SIGNUP', join: id === 'j' || id === 'g' });
+    s = speakAll(s);
+    s = voteAll(s, { a: 'j' });
+    expect(s.sheriff).toBe('j');
+    expect(s.idiotRevealed).toBeNull();
+  });
+});
+
+describe('11 人局守卫', () => {
+  it('守卫先于狼人行动；守卫视图与播报', () => {
+    const before = confirmAll(fresh(11));
+    expect(before.phase).toBe('night-guard');
+    expect(projectView(before, 'k')).toMatchObject({ pendingAction: 'guard', guard: { lastTarget: null }, actionLimitMs: 20_000 });
+    expect(projectView(before, 'g')).toMatchObject({ pendingAction: null, guard: null });
+    expect(R.timer(before)).toMatchObject({ hidden: true, step: 'act', ms: 20_000 });
+    const r = R.reduce(before, { type: 'GUARD_PROTECT', targetId: 'g' }, ctx(before, 'k'));
+    expect(r.state.phase).toBe('night-wolf');
+    expect(R.announce(before, r.state, r.events)).toEqual(['守卫请闭眼。狼人请睁眼，请选择今晚要袭击的玩家。']);
+    expect(projectView(r.state, 'k').guard).toEqual({ lastTarget: 'g' });
+    // 狼人看不到守护目标
+    expect(JSON.stringify(projectView(r.state, 'a'))).not.toContain('guardTarget');
+  });
+
+  it('守护抵消狼刀，不能防毒；空守与超时均可', () => {
+    let s = night(confirmAll(fresh(11)), { guard: 'g', kill: 'g' });
+    expect(s.players.g!.alive).toBe(true);
+    expect(s.nightLog[0]).toMatchObject({ guard: 'g', wolfTarget: 'g' });
+    s = night(confirmAll(fresh(11)), { guard: 'g', witch: { type: 'WITCH_ACTION', action: 'poison', targetId: 'g' } });
+    expect(s.deaths.g?.causes).toEqual(['poison']);
+    s = timeout(confirmAll(fresh(11)));
+    expect(s.phase).toBe('night-wolf');
+    expect(s.guardTarget).toBeNull();
+  });
+
+  it('T30 不能连续两晚守同一人；上一晚空守则不受限', () => {
+    let s = voteAll(speakAll(night(confirmAll(fresh(11)), { guard: 'g' })));
+    expect(s.phase).toBe('night-guard');
+    expect(projectView(s, 'k').guard).toEqual({ lastTarget: 'g' });
+    expect(code(s, 'k', { type: 'GUARD_PROTECT', targetId: 'g' })).toBe('BAD_TARGET');
+    expect(code(s, 'k', { type: 'GUARD_PROTECT', targetId: 'k' })).toBeNull();
+    s = voteAll(speakAll(night(s, { guard: null })));
+    expect(code(s, 'k', { type: 'GUARD_PROTECT', targetId: 'g' })).toBeNull();
+    // 隔一晚守了别人，第三晚可以再守同一人
+    let t = voteAll(speakAll(night(confirmAll(fresh(11)), { guard: 'g' })));
+    t = voteAll(speakAll(night(t, { guard: 'h' })));
+    expect(code(t, 'k', { type: 'GUARD_PROTECT', targetId: 'g' })).toBeNull();
+    expect(code(t, 'k', { type: 'GUARD_PROTECT', targetId: 'h' })).toBe('BAD_TARGET');
+  });
+
+  it('守护只挡狼刀：被守护者当天仍可被放逐，也会被猎人或狼王开枪带走', () => {
+    // 被守护的 g 在次日白天被放逐
+    let s = night(confirmAll(fresh(11)), { guard: 'g' });
+    s = voteAll(speakAll(s), { a: 'g', b: 'g' });
+    expect(s.deaths.g?.causes).toEqual(['exile']);
+    // 当晚守护 g，猎人被刀后开枪带走 g
+    s = night(confirmAll(fresh(11)), { guard: 'g', kill: 'f' });
+    s = act(s, 'f', { type: 'HUNTER_SHOOT', targetId: 'g' });
+    expect(s.deaths.g?.causes).toEqual(['shot']);
+    // 当晚守护 h，狼王自刀后开枪带走 h
+    s = night(confirmAll(fresh(11)), { guard: 'h', kill: 'b' });
+    s = act(s, 'b', { type: 'WOLF_KING_SHOOT', targetId: 'h' });
+    expect(s.deaths.h?.causes).toEqual(['shot']);
+  });
+
+  it('T31 同守同救默认奶穿：目标死于狼刀，解药消耗；房规改为存活时平安夜', () => {
+    const save: WerewolfAction = { type: 'WITCH_ACTION', action: 'save' };
+    let s = night(confirmAll(fresh(11)), { guard: 'g', kill: 'g', witch: save });
+    expect(s.deaths.g?.causes).toEqual(['wolf']);
+    expect(s.witchInventory.antidote).toBe(false);
+    s = night(confirmAll(fresh(11, { guardSave: 'live' })), { guard: 'g', kill: 'g', witch: save });
+    expect(s.players.g!.alive).toBe(true);
+    expect(s.witchInventory.antidote).toBe(false);
+  });
+
+  it('T32 奶穿的猎人死于狼刀，可以开枪', () => {
+    const s = night(confirmAll(fresh(11)), { guard: 'f', kill: 'f', witch: { type: 'WITCH_ACTION', action: 'save' } });
+    expect(s.phase).toBe('hunter');
+    expect(projectView(s, 'f').pendingAction).toBe('hunter');
+  });
+
+  it('守卫出局后照常播报守卫阶段，随机停留后推进', () => {
+    const s = confirmAll(fresh(11));
+    s.players.k!.alive = false;
+    expect(R.timer(s)).toMatchObject({ hidden: true, step: 'fake' });
+    expect(code(s, 'k', { type: 'GUARD_PROTECT', targetId: 'g' })).toBe('DEAD');
+    expect(timeout(s).phase).toBe('night-wolf');
+  });
+
+  it('11 人局三狼共刀，狼王与猎人连锁开枪沿用 8 人局规则', () => {
+    let s = confirmAll(fresh(11));
+    s = act(s, 'k', { type: 'GUARD_PROTECT', targetId: null });
+    for (const w of ['a', 'b']) s = act(s, w, { type: 'WOLF_VOTE', targetId: 'g' });
+    expect(s.phase).toBe('night-wolf');
+    s = act(s, 'c', { type: 'WOLF_VOTE', targetId: 'g' });
+    expect(s.phase).toBe('night-witch');
+    s = act(act(s, 'e', { type: 'WITCH_ACTION', action: 'pass' }), 'd', { type: 'SEER_PASS' });
+    expect(s.players.g!.alive).toBe(false);
+    s = voteAll(speakAll(skipHunter(s)), { a: 'f', c: 'f', h: 'f' });
+    expect(projectView(s, 'f').pendingAction).toBe('hunter');
+    s = act(s, 'f', { type: 'HUNTER_SHOOT', targetId: 'b' });
+    expect(projectView(s, 'b').pendingAction).toBe('wolf-king');
   });
 });
 

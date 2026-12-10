@@ -10,6 +10,8 @@ function pendingFor(s: WerewolfState, id: string): { action: PendingAction; subm
   switch (s.phase) {
     case 'reveal':
       return { action: 'confirm', submitted: s.confirmed.includes(id) };
+    case 'night-guard':
+      return me.alive && me.role === 'guard' ? { action: 'guard', submitted: s.guardActed } : none;
     case 'night-wolf':
       return me.alive && isWolf(me.role) ? { action: 'wolf-vote', submitted: id in s.wolfVotes } : none;
     case 'night-witch':
@@ -37,6 +39,8 @@ function pendingFor(s: WerewolfState, id: string): { action: PendingAction; subm
 function actionLimit(s: WerewolfState, action: PendingAction): number | null {
   const t = s.config.timers;
   switch (action) {
+    case 'guard':
+      return t.guardMs;
     case 'wolf-vote':
       return s.wolfRevote ? t.wolfRevoteMs : t.wolfMs;
     case 'witch':
@@ -74,6 +78,9 @@ export function projectView(s: WerewolfState, playerId: string): WerewolfPlayerV
     };
   }
 
+  // 守护阶段展示上一夜目标（本夜不能再守），其余时间展示最近一次守护
+  const guard = me?.role === 'guard' ? { lastTarget: s.phase === 'night-guard' ? s.guardLast : s.guardTarget } : null;
+
   let seer: WerewolfPlayerView['seer'] = null;
   if (me?.role === 'seer') {
     // 查验记录是本人已获得的信息，出局后仍可在身份卡中查看；本轮查验结果只在存活时展示
@@ -105,11 +112,12 @@ export function projectView(s: WerewolfState, playerId: string): WerewolfPlayerV
 
   return {
     rulesVersion: s.rulesVersion,
-    rules: { board: c.board, sheriff: c.sheriff, witchSelfSave: c.witchSelfSave, wolfKill: c.wolfKill, selfExplode: c.selfExplode, speechSec: c.speechSec },
+    rules: { board: c.board, sheriff: c.sheriff, witchSelfSave: c.witchSelfSave, wolfKill: c.wolfKill, selfExplode: c.selfExplode, guardSave: c.guardSave, speechSec: c.speechSec },
     round: s.round,
     phase: s.phase,
     players: order(s).map((id) => ({ playerId: id, seat: s.seats[id]!, alive: s.players[id]!.alive })),
     sheriff: s.sheriff,
+    idiot: s.idiotRevealed,
     me: me ? { playerId, seat: s.seats[playerId]!, role: me.role, alive: me.alive } : null,
     confirmedCount: s.confirmed.length,
     speech: speaker && s.speech ? { order: [...s.speech.order], current: speaker } : null,
@@ -122,6 +130,7 @@ export function projectView(s: WerewolfState, playerId: string): WerewolfPlayerV
           : null,
     vote: inVote && s.voters.includes(playerId) ? { targets: s.voteTargets.filter((t) => t !== playerId), myVote: playerId in s.votes ? s.votes[playerId] : undefined } : null,
     wolf,
+    guard,
     seer,
     witch,
     hunter: me?.role === 'hunter' ? shot : null,

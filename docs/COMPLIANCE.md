@@ -16,7 +16,7 @@
 - 不引入其他狼人类产品的原创角色、专有术语、美术或音效。新增角色前确认其名称为社区通用叫法。
 - 改名只需修改插件的 `title`（如 [plugin.ts](../games/werewolf/src/rules/plugin.ts)）。软著登记的软件名称须与最终产品名一致。
 
-8 人局新增角色「狼王」，名称沿用社区通用叫法。身份说明、播报和规则由项目自行编写，沿用现有 Canvas 界面。 [社区角色指南](https://zf-you.github.io/werewolf-guide/pages/roles.html) · [社区角色规则目录](https://werewolves.games/roles/)
+8、11 人局新增角色「狼王」，10 人局新增「白痴」，11 人局新增「守卫」，名称均沿用社区通用叫法。身份说明、播报和规则由项目自行编写，沿用现有 Canvas 界面。 [社区角色指南](https://zf-you.github.io/werewolf-guide/pages/roles.html) · [社区角色规则目录](https://werewolves.games/roles/)
 
 ## 2. 素材与第三方代码
 

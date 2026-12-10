@@ -1,10 +1,11 @@
 export type ShootingRole = 'hunter' | 'wolf-king';
-export type Role = 'wolf' | 'villager' | 'seer' | 'witch' | ShootingRole;
+export type Role = 'wolf' | 'villager' | 'seer' | 'witch' | 'idiot' | 'guard' | ShootingRole;
 export type Team = 'wolf' | 'good';
-export type Board = 6 | 7 | 8 | 9;
+export type Board = 6 | 7 | 8 | 9 | 10 | 11;
 
 export type Phase =
   | 'reveal'
+  | 'night-guard'
   | 'night-wolf'
   | 'night-witch'
   | 'night-seer'
@@ -25,6 +26,7 @@ export type Phase =
 
 /** 各操作时限（规则文档 §13），单位毫秒 */
 export interface WerewolfTimers {
+  guardMs: number;
   wolfMs: number;
   wolfRevoteMs: number;
   witchMs: number;
@@ -48,6 +50,8 @@ export interface WerewolfTimers {
 
 type WitchSelfSave = 'never' | 'first-night' | 'always';
 type WolfKillMode = 'majority' | 'unanimous';
+/** 守卫与女巫解药同救狼刀目标时：die 为奶穿（目标仍死亡），live 为目标存活 */
+type GuardSaveMode = 'die' | 'live';
 
 /** 房主开房时可自定义的规则（开局后锁定） */
 export interface WerewolfConfig {
@@ -57,6 +61,8 @@ export interface WerewolfConfig {
   witchSelfSave: WitchSelfSave;
   wolfKill: WolfKillMode;
   selfExplode: boolean;
+  /** 仅对含守卫的板子生效 */
+  guardSave: GuardSaveMode;
   /** 发言时长（秒）；0 表示不计时：竞选发言、发言、PK 发言与遗言都不限时，由发言者结束或房主跳过 */
   speechSec: number;
   timers: WerewolfTimers;
@@ -73,6 +79,8 @@ interface DeathRecord {
 /** 复盘用的夜间行动记录（仅游戏结束后公开） */
 interface NightRecord {
   round: number;
+  /** 仅含守卫的板子记录；null 为空守 */
+  guard?: string | null;
   wolfTarget: string | null;
   witch: { kind: 'save' | 'poison'; target: string } | null;
   seer: { target: string; team: Team } | null;
@@ -84,7 +92,8 @@ export type PublicEntry =
   | { kind: 'night'; round: number; deaths: string[]; afterExplode?: true }
   /** 警长竞选结果；tied 非空表示平票进入 PK */
   | { kind: 'sheriff'; round: number; candidates: string[]; votes: Record<string, string | null> | null; pk: boolean; elected: string | null; tied: string[] }
-  | { kind: 'vote'; round: number; pk: boolean; sheriff: string | null; votes: Record<string, string | null>; exiled: string | null; tied: string[] }
+  /** idiot：被投出的白痴翻牌免于放逐，此时 exiled 为 null */
+  | { kind: 'vote'; round: number; pk: boolean; sheriff: string | null; votes: Record<string, string | null>; exiled: string | null; tied: string[]; idiot?: string }
   /** 不含开枪者身份 */
   | { kind: 'shot'; round: number; shooter: string; target: string }
   | { kind: 'explode'; round: number; playerId: string; role?: 'wolf-king' }
@@ -123,6 +132,11 @@ export interface WerewolfState {
   confirmed: string[];
 
   // ---- 夜间
+  /** 本夜守护目标（null 为空守或未行动）；天亮后保留到下一夜开始 */
+  guardTarget: string | null;
+  /** 上一夜的守护目标，本夜不能再守 */
+  guardLast: string | null;
+  guardActed: boolean;
   wolfVotes: Record<string, string | null>;
   /** 狼人确认前的意向选择（仅存活狼人可见，不参与结算） */
   wolfIntents: Record<string, string | null>;
@@ -140,6 +154,8 @@ export interface WerewolfState {
   nightDeaths: { id: string; causes: DeathCause[] }[] | null;
 
   // ---- 白天
+  /** 已翻牌的白痴：仍存活，不能投票也不能被投票 */
+  idiotRevealed: string | null;
   sheriff: string | null;
   sheriffElectionDone: boolean;
   /** 上警报名（未公布） */
@@ -168,6 +184,8 @@ export interface WerewolfState {
 
 export type WerewolfAction =
   | { type: 'CONFIRM_ROLE' }
+  /** targetId 为 null 表示空守 */
+  | { type: 'GUARD_PROTECT'; targetId: string | null }
   | { type: 'WOLF_SELECT'; targetId: string | null }
   /** targetId 为 null 表示明确投空刀 */
   | { type: 'WOLF_VOTE'; targetId: string | null }
@@ -195,6 +213,7 @@ export type WerewolfEvent =
   | { type: 'sheriff'; elected: string | null }
   | { type: 'pk'; candidates: string[]; sheriff: boolean }
   | { type: 'exile'; playerId: string | null }
+  | { type: 'idiot'; playerId: string }
   | { type: 'shot'; shooter: string; target: string }
   | { type: 'explode'; playerId: string; role?: 'wolf-king' }
   | { type: 'badge'; to: string | null }
@@ -202,6 +221,7 @@ export type WerewolfEvent =
 
 export type PendingAction =
   | 'confirm'
+  | 'guard'
   | 'wolf-vote'
   | 'witch'
   | 'seer-check'
@@ -216,11 +236,13 @@ export type PendingAction =
 /** Client 使用的独立视图 schema：显式白名单字段 */
 export interface WerewolfPlayerView {
   rulesVersion: string;
-  rules: { board: Board; sheriff: boolean; witchSelfSave: WitchSelfSave; wolfKill: WolfKillMode; selfExplode: boolean; speechSec: number };
+  rules: { board: Board; sheriff: boolean; witchSelfSave: WitchSelfSave; wolfKill: WolfKillMode; selfExplode: boolean; guardSave: GuardSaveMode; speechSec: number };
   round: number;
   phase: Phase;
   players: { playerId: string; seat: number; alive: boolean }[];
   sheriff: string | null;
+  /** 已翻牌的白痴（公开） */
+  idiot: string | null;
   me: { playerId: string; seat: number; role: Role; alive: boolean } | null;
   confirmedCount: number;
   /** 发言阶段：公开的发言顺序与当前发言者 */
@@ -239,6 +261,8 @@ export interface WerewolfPlayerView {
     revote: (string | null)[] | null;
     target: string | null;
   } | null;
+  /** 守卫最近一次守护目标；守护阶段中即上一夜的目标，本夜不能再守 */
+  guard: { lastTarget: string | null } | null;
   seer: { checks: Record<string, Team>; lastCheck: { targetId: string; team: Team } | null } | null;
   witch: { antidote: boolean; poison: boolean; wolfTarget: string | null; canSave: boolean } | null;
   /** 开枪资格分别下发给符合投影范围的本人 */

@@ -1,15 +1,18 @@
 import type { RuleOption } from '@we/multiplayer';
 import type { Board, Role, WerewolfConfig, WerewolfTimers } from './types';
 
-/** 板子配置：6／9 人见 werewolf-6-9-rules.md §2，7／8 人见 werewolf-7-11-rules.md §1 */
+/** 板子配置：6／9 人见 werewolf-6-9-rules.md §2，7／8／10／11 人见 werewolf-7-11-rules.md §1 */
 export const ROLE_DECKS: Record<Board, readonly Role[]> = {
   6: ['wolf', 'wolf', 'villager', 'villager', 'seer', 'witch'],
   7: ['wolf', 'wolf', 'villager', 'villager', 'seer', 'witch', 'hunter'],
   8: ['wolf', 'wolf-king', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter'],
   9: ['wolf', 'wolf', 'wolf', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter'],
+  10: ['wolf', 'wolf', 'wolf', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter', 'idiot'],
+  11: ['wolf', 'wolf', 'wolf-king', 'villager', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter', 'guard'],
 };
 
 const DEFAULT_TIMERS: WerewolfTimers = {
+  guardMs: 20_000,
   wolfMs: 40_000,
   wolfRevoteMs: 15_000,
   witchMs: 20_000,
@@ -32,6 +35,7 @@ export const DEFAULT_CONFIG: WerewolfConfig = {
   witchSelfSave: 'never',
   wolfKill: 'majority',
   selfExplode: true,
+  guardSave: 'die',
   speechSec: 60,
   timers: DEFAULT_TIMERS,
 };
@@ -39,12 +43,14 @@ export const DEFAULT_CONFIG: WerewolfConfig = {
 /** 0 表示不计时 */
 const SPEECH_SECONDS = [60, 90, 120, 0] as const;
 
-type RuleKey = 'board' | 'sheriff' | 'witchSelfSave' | 'wolfKill' | 'selfExplode' | 'speechSec';
+type RuleKey = 'board' | 'sheriff' | 'witchSelfSave' | 'wolfKill' | 'selfExplode' | 'guardSave' | 'speechSec';
 
 interface RuleDef {
   key: RuleKey;
   label: string;
   choices: readonly { value: string; label: string }[];
+  /** 仅在满足条件的配置下展示 */
+  shown?(c: WerewolfConfig): boolean;
   get(c: WerewolfConfig): string;
   set(c: WerewolfConfig, value: string): WerewolfConfig;
 }
@@ -60,6 +66,8 @@ const RULES: readonly RuleDef[] = [
       { value: '7', label: '7 人预女猎局' },
       { value: '8', label: '8 人狼王预女猎局' },
       { value: '9', label: '9 人预女猎局' },
+      { value: '10', label: '10 人预女猎白局' },
+      { value: '11', label: '11 人狼王预女猎守局' },
     ],
     get: (c) => String(c.board),
     set: (c, v) => ({ ...c, board: Number(v) as Board }),
@@ -106,6 +114,17 @@ const RULES: readonly RuleDef[] = [
     set: (c, v) => ({ ...c, selfExplode: bool(v) }),
   },
   {
+    key: 'guardSave',
+    label: '同守同救',
+    choices: [
+      { value: 'die', label: '奶穿（目标死亡）' },
+      { value: 'live', label: '目标存活' },
+    ],
+    shown: (c) => ROLE_DECKS[c.board].includes('guard'),
+    get: (c) => c.guardSave,
+    set: (c, v) => ({ ...c, guardSave: v as WerewolfConfig['guardSave'] }),
+  },
+  {
     key: 'speechSec',
     label: '发言时长',
     choices: SPEECH_SECONDS.map((n) => ({ value: String(n), label: n === 0 ? '不计时' : `${n} 秒` })),
@@ -115,7 +134,7 @@ const RULES: readonly RuleDef[] = [
 ];
 
 export function ruleOptions(config: WerewolfConfig): RuleOption[] {
-  return RULES.map((r) => ({ key: r.key, label: r.label, value: r.get(config), choices: r.choices }));
+  return RULES.filter((r) => r.shown?.(config) ?? true).map((r) => ({ key: r.key, label: r.label, value: r.get(config), choices: r.choices }));
 }
 
 export function setRuleOption(config: WerewolfConfig, key: string, value: string): WerewolfConfig | null {
@@ -132,7 +151,7 @@ export function isValidConfig(c: unknown): c is WerewolfConfig {
   const x = c as Record<string, unknown>;
   if (typeof x.board !== 'number' || !Object.hasOwn(ROLE_DECKS, x.board) || typeof x.sheriff !== 'boolean' || typeof x.selfExplode !== 'boolean') return false;
   if (!oneOf(x.witchSelfSave, ['never', 'first-night', 'always'] as const) || !oneOf(x.wolfKill, ['majority', 'unanimous'] as const)) return false;
-  if (!oneOf(x.speechSec, SPEECH_SECONDS)) return false;
+  if (!oneOf(x.speechSec, SPEECH_SECONDS) || !oneOf(x.guardSave, ['die', 'live'] as const)) return false;
   const t = x.timers as Record<string, unknown> | undefined;
   if (typeof t !== 'object' || t === null) return false;
   const keys = Object.keys(DEFAULT_TIMERS).filter((k) => k !== 'deadRoleDelayMs');

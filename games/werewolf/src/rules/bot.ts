@@ -17,6 +17,11 @@ export function chooseBotAction(view: WerewolfPlayerView, rng: () => number): We
   switch (view.pendingAction) {
     case 'confirm':
       return { type: 'CONFIRM_ROLE' };
+    case 'guard': {
+      const last = view.guard?.lastTarget ?? null;
+      const choices = view.players.filter((p) => p.alive && p.playerId !== last).map((p) => p.playerId);
+      return { type: 'GUARD_PROTECT', targetId: rng() < 0.85 ? pick(choices) : null };
+    }
     case 'wolf-vote': {
       const w = view.wolf;
       if (w?.revote) return { type: 'WOLF_VOTE', targetId: w.revote.find((t) => t !== null) ?? null };

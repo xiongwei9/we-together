@@ -1,6 +1,6 @@
 # we-together
 
-多人小游戏框架，内置[狼人杀（6–9 人）](games/werewolf/README.md)和[失落的城市（双人）](games/lost-cities/README.md)。微信小游戏、Web 客户端和 PC 模拟器共享规则、联机协议与 Canvas 界面。Web 对局由服务端结算，微信局域网与模拟器由房主设备结算。
+多人小游戏框架，内置[狼人杀（6–11 人）](games/werewolf/README.md)和[失落的城市（双人）](games/lost-cities/README.md)。微信小游戏、Web 客户端和 PC 模拟器共享规则、联机协议与 Canvas 界面。Web 对局由服务端结算，微信局域网与模拟器由房主设备结算。
 
 ## 快速开始
 
