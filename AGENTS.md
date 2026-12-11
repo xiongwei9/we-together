@@ -9,7 +9,7 @@
 ## 改动前查阅
 
 - 跨包架构、平台分工和联机行为见[架构与实现](docs/local-multiplayer-game-design-v0.2.md)。启动、构建与各子项目入口见[根 README](README.md)。
-- 修改玩法时，对照[狼人杀 6／9 人规则](games/werewolf/werewolf-6-9-rules.md)或[失落的城市双人规则](games/lost-cities/lost-cities-game-rules.md)，并同步更新受影响的规则说明和用例。
+- 修改玩法时，对照[狼人杀 6～12 人规则](games/werewolf/werewolf-6-12-rules.md)或[失落的城市双人规则](games/lost-cities/lost-cities-game-rules.md)，并同步更新受影响的规则说明和用例。
 
 ## 架构与模拟器
 

@@ -1,6 +1,7 @@
 import { button, card, column, row, scroll, spacer, text, theme, type UINode } from '@we/framework';
 import type { GamePresentation, GameSceneContext } from '@we/game-app';
 import { ROLE_DECKS } from '../rules/config';
+import { tallyVotes } from '../rules/engine';
 import { isWolf } from '../rules/roles';
 import type { DeathCause, Phase, PublicEntry, Role, WerewolfAction, WerewolfPlayerView, Winner } from '../rules/types';
 
@@ -387,9 +388,21 @@ function seerRevealPanel(ctx: Ctx): UINode {
 
 // ---- 死亡处理 -------------------------------------------------------------
 
+/** 技能等待中无法开枪的出局玩家：确认后，本批出局者全部表态即可提前推进 */
+function skillConfirmPanel(ctx: Ctx): UINode {
+  const v = ctx.view;
+  if (v.submitted) return waiting(ctx, '已确认', '请等待技能结算', '⏳');
+  const poisoned = !!(v.hunter || v.wolfKing);
+  return column({ flex: 1, gap: 14 }, [
+    waiting(ctx, poisoned ? '你被毒杀出局' : '你已出局', poisoned ? '被毒杀时不能开枪' : '你没有可发动的技能', poisoned ? '☠️' : '⏳'),
+    commandBar(ctx),
+    button('确认', { onPress: () => submit(ctx, { type: 'SKILL_CONFIRM' }), height: 56 }),
+  ]);
+}
+
 function shotPanel(ctx: Ctx): UINode {
   const v = ctx.view;
-  if (!v.hunter?.canShoot && !v.wolfKing?.canShoot) return waiting(ctx, '你被毒杀出局', '被毒杀时不能开枪', '☠️');
+  if (v.submitted) return waiting(ctx, '已放弃开枪', '请等待技能结算', '⏳');
   const type = v.pendingAction === 'wolf-king' ? 'WOLF_KING_SHOOT' : 'HUNTER_SHOOT';
   return targetPanel(ctx, {
     hint: '你已出局，可以开枪带走一名存活玩家（公开座位，不公开身份），也可以放弃',
@@ -511,13 +524,13 @@ function orderPanel(ctx: Ctx): UINode {
 
 // ---- 公开历史与结果 ---------------------------------------------------------
 
-function voteLine(ctx: Ctx, votes: Record<string, string | null>): string {
+function voteLine(ctx: Ctx, votes: Record<string, string | null>, empty = '弃'): string {
   return Object.entries(votes)
-    .map(([from, to]) => `${seatOf(ctx, from)}→${to ? seatOf(ctx, to) : '弃'}`)
+    .map(([from, to]) => `${seatOf(ctx, from)}→${to ? seatOf(ctx, to) : empty}`)
     .join(' ');
 }
 
-function historyLines(ctx: Ctx, entries: readonly PublicEntry[]): { title: string; detail?: string }[] {
+function historyLines(ctx: Ctx, entries: readonly PublicEntry[]): { title: string; detail?: string; totals?: string }[] {
   const seats = (ids: readonly string[]): string => ids.map((id) => seatOf(ctx, id)).join('、');
   return entries.map((e) => {
     switch (e.kind) {
@@ -534,6 +547,9 @@ function historyLines(ctx: Ctx, entries: readonly PublicEntry[]): { title: strin
             e.tied.length ? `${seats(e.tied)} 平票进入 PK` : e.idiot ? `${seatOf(ctx, e.idiot)} 翻牌为白痴，免于放逐` : e.exiled ? `${seatOf(ctx, e.exiled)} 被放逐` : '无人放逐'
           }`,
           detail: voteLine(ctx, e.votes) || undefined,
+          totals: ctx.view.rules.board === 12
+            ? [...tallyVotes(e.votes, e.sheriff)].sort((a, b) => b[1] - a[1]).map(([id, total]) => `${seatOf(ctx, id)} ${total} 票`).join(' · ') || '无人得票'
+            : undefined,
         };
       case 'shot':
         return { title: `${seatOf(ctx, e.shooter)} 开枪带走 ${seatOf(ctx, e.target)}` };
@@ -545,11 +561,16 @@ function historyLines(ctx: Ctx, entries: readonly PublicEntry[]): { title: strin
   });
 }
 
-function historyCard(ctx: Ctx, limit: number): UINode | null {
-  const lines = historyLines(ctx, ctx.view.history).slice(-limit);
+function historyCard(ctx: Ctx, limit?: number): UINode | null {
+  const entries = limit === undefined ? ctx.view.history : ctx.view.history.slice(-limit);
+  const lines = historyLines(ctx, entries);
   if (!lines.length) return null;
   return card(
-    lines.map((l) => column({ gap: 2 }, [text(l.title, { size: 14 }), l.detail ? text(l.detail, { size: 12, color: theme.muted }) : null])),
+    lines.map((l) => column({ gap: 2 }, [
+      text(l.title, { size: 14 }),
+      l.totals ? text(`票数 ${l.totals}`, { size: 13 }) : null,
+      l.detail ? text(l.detail, { size: 12, color: theme.muted }) : null,
+    ])),
     { gap: 6, padding: 12 },
   );
 }
@@ -557,6 +578,7 @@ function historyCard(ctx: Ctx, limit: number): UINode | null {
 function resultPanel(ctx: Ctx): UINode {
   const r = ctx.view.result!;
   const v = ctx.view;
+  const fullReplay = v.rules.board === 12;
   const mine = v.me && (r.winner === 'wolf' || r.winner === 'good') ? isWolf(v.me.role) === (r.winner === 'wolf') : null;
   const nightLine = (n: (typeof r.nights)[number]): string => {
     const parts = [`刀 ${n.wolfTarget ? seatOf(ctx, n.wolfTarget) : '空'}`];
@@ -579,7 +601,13 @@ function resultPanel(ctx: Ctx): UINode {
       }),
       { gap: 6, padding: 12 },
     ),
-    r.nights.length ? card(r.nights.slice(-4).map((n) => text(nightLine(n), { size: 13 })), { gap: 4, padding: 12 }) : null,
+    fullReplay && r.nights.length ? text('夜间行动', { size: 16, weight: 'bold' }) : null,
+    r.nights.length ? card((fullReplay ? r.nights : r.nights.slice(-4)).map((n) => column({ gap: 4 }, [
+      text(nightLine(n), { size: 13 }),
+      ...(n.wolfBallots ?? []).map((votes, i) => text(`${i === 0 ? '狼票' : '狼票重投'} ${voteLine(ctx, votes, '空刀') || '未提交'}`, { size: 12, color: theme.muted })),
+    ])), { gap: 8, padding: 12 }) : null,
+    fullReplay && v.history.length ? text('公开事件', { size: 16, weight: 'bold' }) : null,
+    fullReplay ? historyCard(ctx) : null,
     spacer(1),
     text(ctx.isHost ? '房主可返回房间开始新一局' : '等待房主开始新一局', { align: 'center', color: theme.muted, size: 13 }),
     spacer(0.6),
@@ -602,7 +630,8 @@ function phasePanel(ctx: Ctx): UINode {
       if (v.seer?.lastCheck) return seerRevealPanel(ctx);
       return v.pendingAction === 'seer-check' && !v.submitted ? seerPanel(ctx) : waitingNight(ctx);
     case 'hunter':
-      return v.hunter || v.wolfKing ? shotPanel(ctx) : waiting(ctx, '技能结算中', '请等待', '⏳');
+      if (v.pendingAction === 'skill-confirm') return skillConfirmPanel(ctx);
+      return v.pendingAction === 'hunter' || v.pendingAction === 'wolf-king' ? shotPanel(ctx) : waiting(ctx, '技能结算中', '请等待', '⏳');
     case 'badge':
       return v.pendingAction === 'badge' ? badgePanel(ctx) : waiting(ctx, '移交警徽', '出局的警长正在移交警徽', '🎖️');
     case 'sheriff-signup':
@@ -654,12 +683,15 @@ export const werewolfPresentation: GamePresentation = {
     if (v.me && !v.me.alive && !v.result && !v.pendingAction && !v.hunter && !v.wolfKing) return eliminatedScreen(ctx);
     const night = isNight(v.phase);
     const day = !night && v.phase !== 'reveal' && !v.result;
+    const showHistory = !ctx.local.showRole && (v.rules.board === 12
+      ? !v.result && v.round > 0
+      : day && v.phase !== 'sheriff-signup' && v.speech === null && !v.vote);
     // 按阶段区分滚动位置：进入新阶段从顶部开始
     return scroll(`werewolf:${v.round}:${v.phase}`, { flex: 1, padding: [ctx.safeArea.top + 12, 16, ctx.safeArea.bottom + 16, 16], gap: 12, bg: night ? theme.night : theme.bg }, [
       topBar(ctx),
       roleCard(ctx),
       phasePanel(ctx),
-      day && !ctx.local.showRole && v.phase !== 'sheriff-signup' && v.speech === null && !v.vote ? historyCard(ctx, 2) : null,
+      showHistory ? historyCard(ctx, 2) : null,
     ]);
   },
 };

@@ -295,7 +295,7 @@ describe('服务端托管 Web 房间', () => {
     expect(await storage.get('hosted-room-session')).toBeNull();
   }, 12_000);
 
-  it.each([6, 7, 8, 10, 11] as const)('%i 人局在服务端分配身份并向房主发送公开播报', async (board) => {
+  it.each([6, 7, 8, 10, 11, 12] as const)('%i 人局在服务端分配身份并向房主发送公开播报', async (board) => {
     const makeDevice = await startHostedGame(werewolfGame);
     const [owner, ...guests] = await Promise.all(Array.from({ length: board }, (_, i) => makeDevice(i + 1)));
     expect(await owner!.inst.actions.createRoom({ password: '', rules: { invalid: 'on' } })).toBe(false);
@@ -311,12 +311,13 @@ describe('服务端托管 Web 房间', () => {
     expect(owner!.platform.announcements).toEqual(['游戏开始，请各自查看身份，确认后天黑。']);
     const roles = [owner!, ...guests].map((d) => (client(d).snapshot!.view as WerewolfPlayerView).me?.role);
     expect(roles.filter((role) => role === 'wolf-king')).toHaveLength(board === 8 || board === 11 ? 1 : 0);
-    expect(roles.filter((role) => role === 'idiot')).toHaveLength(board === 10 ? 1 : 0);
+    expect(roles.filter((role) => role === 'idiot')).toHaveLength(board === 10 || board === 12 ? 1 : 0);
     expect(roles.filter((role) => role === 'guard')).toHaveLength(board === 11 ? 1 : 0);
     for (const guest of guests) {
       const view = client(guest).snapshot!.view as WerewolfPlayerView;
       expect(view.phase).toBe('reveal');
       expect(view.rules.board).toBe(board);
+      expect(view.rules.sheriff).toBe(board === 12);
       expect(view.me?.role).toBeDefined();
       expect(view).not.toHaveProperty('delaySalt');
       expect(guest.platform.announcements).toEqual([]);

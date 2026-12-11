@@ -9,7 +9,7 @@ import type { DeathCause, Phase, Shooter, WerewolfAction, WerewolfEvent, Werewol
 
 type Events = WerewolfEvent[];
 
-/** 连续无死亡的完整昼夜数达到该值时无结果结束（§13） */
+/** 连续无死亡的完整昼夜数达到该值时无结果结束（§13.2） */
 const QUIET_LIMIT = 3;
 
 export const SPEECH_PHASES: readonly Phase[] = ['sheriff-speech', 'sheriff-pk-speech', 'day-speech', 'pk-speech', 'last-words'];
@@ -49,13 +49,17 @@ function winnerOf(s: WerewolfState): Winner | null {
   return villagers === 0 || gods === 0 ? 'wolf' : null;
 }
 
-/** 唯一最高票（至少 1 票）；警长在放逐投票中计 1.5 票 */
-function leadersOf(votes: Record<string, string | null>, sheriff: string | null): string[] {
+/** 警长在放逐投票中计 1.5 票；竞选时传 null。 */
+export function tallyVotes(votes: Record<string, string | null>, sheriff: string | null): Map<string, number> {
   const tally = new Map<string, number>();
   for (const [from, to] of Object.entries(votes)) if (to) tally.set(to, (tally.get(to) ?? 0) + (from === sheriff ? 1.5 : 1));
+  return tally;
+}
+
+function leadersOf(votes: Record<string, string | null>, sheriff: string | null): string[] {
   let max = 0;
   let leaders: string[] = [];
-  for (const [id, n] of tally) {
+  for (const [id, n] of tallyVotes(votes, sheriff)) {
     if (n > max) {
       max = n;
       leaders = [id];
@@ -119,6 +123,7 @@ function startNight(s: WerewolfState, ev: Events): void {
   s.guardTarget = null;
   s.guardActed = false;
   s.wolfVotes = {};
+  s.wolfBallots = [];
   s.wolfIntents = {};
   s.wolfRevote = null;
   s.wolfTarget = null;
@@ -151,6 +156,7 @@ function endDay(s: WerewolfState, ev: Events): void {
 
 function resolveWolves(s: WerewolfState, ev: Events): void {
   const wolves = livingWolves(s);
+  if (s.config.board === 12) s.wolfBallots.push({ ...s.wolfVotes });
   let target: string | null = null;
   if (s.config.wolfKill === 'unanimous') {
     const vs = wolves.map((w) => (w in s.wolfVotes ? s.wolfVotes[w]! : undefined));
@@ -191,6 +197,7 @@ function resolveNight(s: WerewolfState, ev: Events): void {
     round: s.round,
     ...(hasGuard(s) && { guard: s.guardTarget }),
     wolfTarget: s.wolfTarget,
+    ...(s.config.board === 12 && { wolfBallots: s.wolfBallots }),
     witch: w?.kind === 'save' && s.wolfTarget ? { kind: 'save', target: s.wolfTarget } : w?.kind === 'poison' && w.target ? { kind: 'poison', target: w.target } : null,
     seer: s.seerLastCheck ? { target: s.seerLastCheck, team: s.seerChecks[s.seerLastCheck]! } : null,
   });
@@ -213,13 +220,15 @@ function dawn(s: WerewolfState, ev: Events, afterExplode = false): void {
   const ids = nd.map((d) => d.id);
   const flag = afterExplode ? { afterExplode } : {};
   s.publicHistory.push({ kind: 'night', round: s.round, deaths: ids, ...flag });
-  ev.push({ type: 'night-deaths', deaths: ids, ...flag });
+  ev.push({ type: 'night-deaths', deaths: ids, ...flag, firstDayElection: s.config.sheriff && s.round === 1 });
   const wolfVictim = nd.find((d) => d.causes.includes('wolf') && !d.causes.includes('poison'));
   s.batch = {
     kind: 'night',
     deaths: ids,
     shooter: wolfVictim ? shooterOf(s, wolfVictim.id) : null,
     shotStep: 'pending',
+    responders: [],
+    responded: [],
     badgeDone: false,
     lastWords: s.round === 1 ? ids : [],
   };
@@ -239,6 +248,8 @@ function continueBatch(s: WerewolfState, ev: Events): void {
     // 普通死讯统一进入技能阶段，即使本批次无人可以开枪。
     if (b.deaths.length > 0 && ROLE_DECKS[s.config.board].some(canShootOnDeath)) {
       b.shotStep = 'first';
+      b.responders = [...b.deaths];
+      b.responded = [];
       return enter(s, 'hunter', ev);
     }
     b.shotStep = 'done';
@@ -271,12 +282,23 @@ function finishShot(s: WerewolfState, target: string | null, ev: Events): void {
       // 首枪公开后总是进入下一次技能等待，旁观者不会通过有无阶段直接看到目标的开枪资格。
       batch.shooter = shooterOf(s, target);
       batch.shotStep = 'follow-up';
+      batch.responders = [target];
+      batch.responded = [];
       return enter(s, 'hunter', ev);
     }
   }
   batch.shooter = null;
   batch.shotStep = 'done';
+  batch.responders = [];
+  batch.responded = [];
   continueBatch(s, ev);
+}
+
+/** 放弃开枪或确认继续：本次须表态的玩家都表态后立即推进 */
+function respond(s: WerewolfState, actor: string, ev: Events): void {
+  const b = s.batch!;
+  b.responded.push(actor);
+  if (b.responders.every((id) => b.responded.includes(id))) finishShot(s, null, ev);
 }
 
 function startDayTalk(s: WerewolfState, ev: Events): void {
@@ -392,13 +414,15 @@ function resolveVote(s: WerewolfState, ev: Events): void {
     deaths: [exiled],
     shooter: shooterOf(s, exiled),
     shotStep: 'pending',
+    responders: [],
+    responded: [],
     badgeDone: false,
     lastWords: [exiled],
   };
   continueBatch(s, ev);
 }
 
-/** 白痴被投出：翻牌免于放逐，没有遗言和技能阶段，直接入夜（§4.2） */
+/** 白痴被投出：翻牌免于放逐，没有遗言和技能阶段，直接入夜（§3.7） */
 function revealIdiot(s: WerewolfState, idiot: string, ev: Events): void {
   const entry = s.publicHistory.at(-1)!;
   if (entry.kind === 'vote') {
@@ -508,8 +532,15 @@ export function validate(s: WerewolfState, a: WerewolfAction, actor: string, has
       const shooter = s.batch?.shooter;
       const role = a.type === 'HUNTER_SHOOT' ? 'hunter' : 'wolf-king';
       if (shooter?.playerId !== actor || shooter.role !== role) return no('FORBIDDEN');
+      if (s.batch!.responded.includes(actor)) return no('ALREADY_SUBMITTED');
       if (a.targetId !== null && (a.targetId === actor || !isAlive(s, a.targetId))) return no('BAD_TARGET');
       return ok;
+    }
+    case 'SKILL_CONFIRM': {
+      if (!phaseIs('hunter')) return no('WRONG_PHASE');
+      const b = s.batch!;
+      if (!b.responders.includes(actor) || b.shooter?.playerId === actor) return no('FORBIDDEN');
+      return b.responded.includes(actor) ? no('ALREADY_SUBMITTED') : ok;
     }
     case 'BADGE_PASS':
       if (!phaseIs('badge')) return no('WRONG_PHASE');
@@ -574,7 +605,6 @@ export function reduce(prev: WerewolfState, a: WerewolfAction, actor: string): {
       enter(s, 'night-seer', ev);
       break;
     case 'SEER_CHECK':
-      // 先展示结果（计时步骤变化，phaseId 不变），到时再结算夜晚
       s.seerActed = true;
       s.seerLastCheck = a.targetId;
       s.seerChecks[a.targetId] = teamOf(s.players[a.targetId]!.role);
@@ -585,7 +615,11 @@ export function reduce(prev: WerewolfState, a: WerewolfAction, actor: string): {
       break;
     case 'HUNTER_SHOOT':
     case 'WOLF_KING_SHOOT':
-      finishShot(s, a.targetId, ev);
+      if (a.targetId === null) respond(s, actor, ev);
+      else finishShot(s, a.targetId, ev);
+      break;
+    case 'SKILL_CONFIRM':
+      respond(s, actor, ev);
       break;
     case 'BADGE_PASS':
       passBadge(s, a.targetId, ev);
@@ -662,7 +696,7 @@ function explode(s: WerewolfState, wolf: string, ev: Events): void {
     s.sheriff = null;
     ev.push({ type: 'badge', to: null });
   }
-  s.batch = { kind: 'explode', deaths: [wolf], shooter: null, shotStep: 'done', badgeDone: true, lastWords: [] };
+  s.batch = { kind: 'explode', deaths: [wolf], shooter: null, shotStep: 'done', responders: [], responded: [], badgeDone: true, lastWords: [] };
   continueBatch(s, ev);
 }
 

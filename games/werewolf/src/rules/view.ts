@@ -19,8 +19,10 @@ function pendingFor(s: WerewolfState, id: string): { action: PendingAction; subm
     case 'night-seer':
       return me.alive && me.role === 'seer' ? { action: 'seer-check', submitted: s.seerActed } : none;
     case 'hunter': {
-      const shooter = s.batch?.shooter;
-      return shooter?.playerId === id ? { action: shooter.role, submitted: false } : none;
+      const b = s.batch;
+      if (!b?.responders.includes(id)) return none;
+      const submitted = b.responded.includes(id);
+      return b.shooter?.playerId === id ? { action: b.shooter.role, submitted } : { action: 'skill-confirm', submitted };
     }
     case 'badge':
       return s.sheriff === id ? { action: 'badge', submitted: false } : none;

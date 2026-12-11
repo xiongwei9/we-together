@@ -124,9 +124,9 @@ describe('六人狼人杀完整对局（VirtualNetwork）', () => {
     }
   });
 
-  it('断线暂停、重连恢复视图；重启后凭证恢复会话并拒绝旧 epoch', async () => {
+  it.each([6, 12] as const)('%i 人局断线暂停、重连恢复视图；重启后凭证恢复会话并拒绝旧 epoch', async (board) => {
     const world = createHeadlessWorld({ seed: 6 });
-    const devices = await setupRoom(world);
+    const devices = await setupRoom(world, board, { ...FAST, board });
     await readyAndStart(world, devices);
     const p3 = devices[2]!;
     world.network.setNodeOnline('p3', false);
@@ -229,7 +229,7 @@ describe('六人狼人杀完整对局（VirtualNetwork）', () => {
     await world.run(500);
     expect(p2.client.getState().commands.find((c) => c.commandId === denied)?.code).toBe('NOT_HOST');
     // 非法取值
-    const bad = host.client.roomCommand({ kind: 'set-rule', key: 'board', value: '12' });
+    const bad = host.client.roomCommand({ kind: 'set-rule', key: 'board', value: '13' });
     await world.run(500);
     expect(host.client.getState().commands.find((c) => c.commandId === bad)?.code).toBe('BAD_RULE');
     host.client.roomCommand({ kind: 'set-rule', key: 'sheriff', value: 'on' });
@@ -238,10 +238,10 @@ describe('六人狼人杀完整对局（VirtualNetwork）', () => {
     expect(rule(p2, 'sheriff')).toBe('on');
     expect(rule(p2, 'witchSelfSave')).toBe('always');
     expect(p2.client.getState().room!.players.filter((p) => !p.isHost).every((p) => !p.ready)).toBe(true);
-    // 9 人局：容量变为 9，可继续加入
-    host.client.roomCommand({ kind: 'set-rule', key: 'board', value: '9' });
+    // 12 人标准局：容量变为 12，可继续加入
+    host.client.roomCommand({ kind: 'set-rule', key: 'board', value: '12' });
     await world.run(500);
-    expect(p2.client.getState().room!.capacity).toEqual({ min: 9, max: 9 });
+    expect(p2.client.getState().room!.capacity).toEqual({ min: 12, max: 12 });
     const p7 = await world.createDevice('p7');
     const joined = p7.client.join({ link: p7.net.remote(host.endpoint), hostAddress: '', password: '', nickname: '七' });
     await world.run(1000);
@@ -250,14 +250,14 @@ describe('六人狼人杀完整对局（VirtualNetwork）', () => {
     const shrink = host.client.roomCommand({ kind: 'set-rule', key: 'board', value: '6' });
     await world.run(500);
     expect(host.client.getState().commands.find((c) => c.commandId === shrink)?.code).toBe('TOO_MANY_PLAYERS');
-    // 人数不足 9 人不能开始
+    // 人数不足 12 人不能开始
     [...devices.slice(1), p7].forEach((d) => d.client.roomCommand({ kind: 'ready', ready: true }));
     await world.run(500);
     const start = host.client.roomCommand({ kind: 'start' });
     await world.run(500);
     expect(host.client.getState().commands.find((c) => c.commandId === start)?.code).toBe('BAD_PLAYER_COUNT');
-    // 补齐 9 人后开始：规则锁定
-    for (const id of ['p8', 'p9']) {
+    // 补齐 12 人后开始：规则锁定
+    for (const id of ['p8', 'p9', 'p10', 'p11', 'p12']) {
       const d = await world.createDevice(id);
       const ok = d.client.join({ link: d.net.remote(host.endpoint), hostAddress: '', password: '', nickname: id });
       await world.run(500);
@@ -268,8 +268,8 @@ describe('六人狼人杀完整对局（VirtualNetwork）', () => {
     host.client.roomCommand({ kind: 'start' });
     await world.run(1000);
     const st = hostState(host);
-    expect(st.config).toMatchObject({ board: 9, sheriff: true, witchSelfSave: 'always' });
-    expect(Object.keys(st.players)).toHaveLength(9);
+    expect(st.config).toMatchObject({ board: 12, sheriff: true, witchSelfSave: 'always' });
+    expect(Object.keys(st.players)).toHaveLength(12);
     const locked = host.client.roomCommand({ kind: 'set-rule', key: 'sheriff', value: 'off' });
     await world.run(500);
     expect(host.client.getState().commands.find((c) => c.commandId === locked)?.code).toBe('WRONG_STATUS');

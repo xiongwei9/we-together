@@ -1,7 +1,7 @@
 import type { RuleOption } from '@we/multiplayer';
 import type { Board, Role, WerewolfConfig, WerewolfTimers } from './types';
 
-/** 板子配置：6／9 人见 werewolf-6-9-rules.md §2，7／8／10／11 人见 werewolf-7-11-rules.md §1 */
+/** 板子配置见 werewolf-6-12-rules.md §2。 */
 export const ROLE_DECKS: Record<Board, readonly Role[]> = {
   6: ['wolf', 'wolf', 'villager', 'villager', 'seer', 'witch'],
   7: ['wolf', 'wolf', 'villager', 'villager', 'seer', 'witch', 'hunter'],
@@ -9,6 +9,7 @@ export const ROLE_DECKS: Record<Board, readonly Role[]> = {
   9: ['wolf', 'wolf', 'wolf', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter'],
   10: ['wolf', 'wolf', 'wolf', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter', 'idiot'],
   11: ['wolf', 'wolf', 'wolf-king', 'villager', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter', 'guard'],
+  12: ['wolf', 'wolf', 'wolf', 'wolf', 'villager', 'villager', 'villager', 'villager', 'seer', 'witch', 'hunter', 'idiot'],
 };
 
 const DEFAULT_TIMERS: WerewolfTimers = {
@@ -31,8 +32,6 @@ const DEFAULT_TIMERS: WerewolfTimers = {
 /** 规则文档 §14 的默认值 */
 export const DEFAULT_CONFIG: WerewolfConfig = {
   board: 6,
-  sheriff: false,
-  witchSelfSave: 'never',
   wolfKill: 'majority',
   selfExplode: true,
   guardSave: 'die',
@@ -57,6 +56,14 @@ interface RuleDef {
 
 const bool = (v: string): boolean => v === 'on';
 
+export function sheriffEnabled(config: WerewolfConfig): boolean {
+  return config.sheriff ?? (config.board === 12);
+}
+
+export function witchSelfSaveMode(config: WerewolfConfig): NonNullable<WerewolfConfig['witchSelfSave']> {
+  return config.witchSelfSave ?? (config.board === 12 ? 'first-night' : 'never');
+}
+
 const RULES: readonly RuleDef[] = [
   {
     key: 'board',
@@ -68,6 +75,7 @@ const RULES: readonly RuleDef[] = [
       { value: '9', label: '9 人预女猎局' },
       { value: '10', label: '10 人预女猎白局' },
       { value: '11', label: '11 人狼王预女猎守局' },
+      { value: '12', label: '12 人标准局（预女猎白）' },
     ],
     get: (c) => String(c.board),
     set: (c, v) => ({ ...c, board: Number(v) as Board }),
@@ -79,7 +87,7 @@ const RULES: readonly RuleDef[] = [
       { value: 'off', label: '不设警长' },
       { value: 'on', label: '首日竞选警长' },
     ],
-    get: (c) => (c.sheriff ? 'on' : 'off'),
+    get: (c) => (sheriffEnabled(c) ? 'on' : 'off'),
     set: (c, v) => ({ ...c, sheriff: bool(v) }),
   },
   {
@@ -90,8 +98,8 @@ const RULES: readonly RuleDef[] = [
       { value: 'first-night', label: '仅首夜可自救' },
       { value: 'always', label: '全程可自救' },
     ],
-    get: (c) => c.witchSelfSave,
-    set: (c, v) => ({ ...c, witchSelfSave: v as WerewolfConfig['witchSelfSave'] }),
+    get: witchSelfSaveMode,
+    set: (c, v) => ({ ...c, witchSelfSave: v as NonNullable<WerewolfConfig['witchSelfSave']> }),
   },
   {
     key: 'wolfKill',
@@ -149,8 +157,10 @@ const oneOf = <T>(v: unknown, values: readonly T[]): v is T => values.includes(v
 export function isValidConfig(c: unknown): c is WerewolfConfig {
   if (typeof c !== 'object' || c === null) return false;
   const x = c as Record<string, unknown>;
-  if (typeof x.board !== 'number' || !Object.hasOwn(ROLE_DECKS, x.board) || typeof x.sheriff !== 'boolean' || typeof x.selfExplode !== 'boolean') return false;
-  if (!oneOf(x.witchSelfSave, ['never', 'first-night', 'always'] as const) || !oneOf(x.wolfKill, ['majority', 'unanimous'] as const)) return false;
+  if (typeof x.board !== 'number' || !Object.hasOwn(ROLE_DECKS, x.board) || typeof x.selfExplode !== 'boolean') return false;
+  if (x.sheriff !== undefined && typeof x.sheriff !== 'boolean') return false;
+  if (x.witchSelfSave !== undefined && !oneOf(x.witchSelfSave, ['never', 'first-night', 'always'] as const)) return false;
+  if (!oneOf(x.wolfKill, ['majority', 'unanimous'] as const)) return false;
   if (!oneOf(x.speechSec, SPEECH_SECONDS) || !oneOf(x.guardSave, ['die', 'live'] as const)) return false;
   const t = x.timers as Record<string, unknown> | undefined;
   if (typeof t !== 'object' || t === null) return false;

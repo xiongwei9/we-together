@@ -1,11 +1,11 @@
 import { seededShuffle, type GameContext, type GamePlugin, type Validation } from '@we/multiplayer';
-import { DEFAULT_CONFIG, ROLE_DECKS, isValidConfig, ruleOptions, setRuleOption } from './config';
+import { DEFAULT_CONFIG, ROLE_DECKS, isValidConfig, ruleOptions, setRuleOption, sheriffEnabled, witchSelfSaveMode } from './config';
 import { SPEECH_PHASES, VOTE_PHASES, alive, reduce, validate } from './engine';
 import type { Phase, Role, WerewolfAction, WerewolfConfig, WerewolfEvent, WerewolfPlayerView, WerewolfState, Winner } from './types';
 import { projectView } from './view';
 
-/** 基础规则见 werewolf-6-9-rules.md，7／8／10／11 人板子见 werewolf-7-11-rules.md。 */
-const RULES_VERSION = 'werewolf-6-11-v1.1';
+/** 6～12 人全部板子的规则见 werewolf-6-12-rules.md。 */
+const RULES_VERSION = 'werewolf-6-12-v1.2';
 
 // ---- 解析 ---------------------------------------------------------------
 
@@ -21,6 +21,7 @@ function parseAction(raw: unknown): WerewolfAction | null {
     case 'SHERIFF_WITHDRAW':
     case 'END_SPEECH':
     case 'SKIP_SPEECH':
+    case 'SKILL_CONFIRM':
     case 'EXPLODE':
       return { type: a.type };
     case 'GUARD_PROTECT':
@@ -50,17 +51,18 @@ function parseAction(raw: unknown): WerewolfAction | null {
 // ---- 计时 ---------------------------------------------------------------
 
 /**
- * 假阶段的停留时长：[min, max] 内随机。
+ * 假阶段的停留时长：[min, max] 内随机，max 默认取 deadRoleDelayMs.max。
  * 由 Host 私有种子派生的盐 + phaseId 计算，客户端无法预测；同一局可重放。
  */
-function fakeDelay(s: WerewolfState): number {
-  const { min, max } = s.config.timers.deadRoleDelayMs;
+function fakeDelay(s: WerewolfState, max = s.config.timers.deadRoleDelayMs.max): number {
+  const { min } = s.config.timers.deadRoleDelayMs;
   let h = (2166136261 ^ s.delaySalt) >>> 0;
   for (let i = 0; i < s.phaseId.length; i++) h = Math.imul(h ^ s.phaseId.charCodeAt(i), 16777619) >>> 0;
   h = (h ^ (h >>> 16)) >>> 0;
   h = Math.imul(h, 2246822507) >>> 0;
   h = (h ^ (h >>> 13)) >>> 0;
-  return min + (h % (max - min + 1));
+  // 测试配置中开枪时限可能短于下限，此时固定停留下限时长
+  return min + (h % (Math.max(min, max) - min + 1));
 }
 
 interface TimerSpec {
@@ -70,8 +72,8 @@ interface TimerSpec {
 }
 
 /**
- * 夜间与死亡技能阶段使用隐藏计时（不下发客户端）：角色已出局时照常播报并随机停留，
- * 避免通过界面或时长推断神职存活；白天阶段公开倒计时。
+ * 夜间与死亡技能的计时对旁观者隐藏。无人能操作时仍保留阶段并随机停留，
+ * 白天阶段公开倒计时。
  */
 function timerSpec(s: WerewolfState): TimerSpec | null {
   const t = s.config.timers;
@@ -91,7 +93,8 @@ function timerSpec(s: WerewolfState): TimerSpec | null {
       if (!hasAlive('seer')) return hidden(fakeDelay(s), 'fake');
       return s.seerLastCheck ? hidden(t.seerRevealMs, 'reveal') : hidden(t.seerMs, 'act');
     case 'hunter':
-      return s.batch?.shooter ? hidden(t.hunterMs, 'act') : hidden(fakeDelay(s), 'fake');
+      // 无人可开枪时上限与开枪时限相同，旁观者无法凭等待时长判断死者能否开枪；本批出局者全部确认后提前推进
+      return s.batch?.shooter ? hidden(t.hunterMs, 'act') : hidden(fakeDelay(s, t.hunterMs), 'fake');
     case 'badge':
       return shown(t.badgeMs);
     case 'sheriff-signup':
@@ -160,7 +163,7 @@ function announce(prev: WerewolfState | null, next: WerewolfState, events: reado
       }
       case 'night-deaths': {
         // 警长模式首日在竞选开始时已播报「天亮了」
-        const prefix = next.config.sheriff && next.round === 1 ? '' : '天亮了。';
+        const prefix = e.firstDayElection ? '' : '天亮了。';
         const none = e.afterExplode ? '昨晚无其他玩家死亡' : '昨晚是平安夜';
         out.push(e.deaths.length ? `${prefix}昨晚 ${seat(e.deaths)} 死亡。` : `${prefix}${none}。`);
         break;
@@ -223,7 +226,7 @@ function createInitialState(ctx: GameContext<WerewolfConfig>): WerewolfState {
   const delaySalt = ((b(16) << 24) | (b(17) << 16) | (b(18) << 8) | b(19)) >>> 0;
   return {
     rulesVersion: RULES_VERSION,
-    config: ctx.config,
+    config: { ...ctx.config, sheriff: sheriffEnabled(ctx.config), witchSelfSave: witchSelfSaveMode(ctx.config) },
     delaySalt,
     round: 0,
     phase: 'reveal',
@@ -236,6 +239,7 @@ function createInitialState(ctx: GameContext<WerewolfConfig>): WerewolfState {
     guardLast: null,
     guardActed: false,
     wolfVotes: {},
+    wolfBallots: [],
     wolfIntents: {},
     wolfRevote: null,
     wolfTarget: null,

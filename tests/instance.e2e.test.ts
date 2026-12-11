@@ -10,6 +10,7 @@ const FAST: WerewolfConfig = {
   timers: {
     ...werewolfRules.defaultConfig.timers,
     wolfMs: 5000,
+    wolfRevoteMs: 2000,
     witchMs: 5000,
     seerMs: 5000,
     seerRevealMs: 1000,
@@ -78,7 +79,7 @@ async function finishDay(devices: { inst: GameInstance }[], run: (ms: number) =>
 }
 
 describe('单页面独立游戏实例（共享 Canvas UI）', () => {
-  it.each([6, 7, 8, 10, 11] as const)('%i 人通过 Canvas 开房、加入、准备、开始与身份确认，并由 Bot 走完整局', async (board) => {
+  it.each([6, 7, 8, 10, 11, 12] as const)('%i 人通过 Canvas 开房、加入、准备、开始与身份确认，并由 Bot 走完整局', async (board) => {
     const { devices, run, clock, network } = await setup(3, 'ideal', board);
     const [host, p2] = devices as [(typeof devices)[0], (typeof devices)[0]];
 
@@ -90,15 +91,17 @@ describe('单页面独立游戏实例（共享 Canvas UI）', () => {
     expect(info.address).toBe('mem:ui-net/p1');
     expect(info.password).toBeNull();
 
-    // 开房后先进入房间规则页：点击切换「警长」为首日竞选
+    // 开房后先进入房间规则页：12 人局默认开启警长，其他板子手动启用
     expect(host.inst.debug!.ui()!.texts()).toContain('房间规则');
     for (let next = 7; next <= board; next++) {
       click(host, /^板子 /);
       await run(300);
       expect(host.inst.getStatus().client.room!.rules.find((r) => r.key === 'board')?.value).toBe(String(next));
     }
-    click(host, /^警长 /);
-    await run(300);
+    if (board !== 12) {
+      click(host, /^警长 /);
+      await run(300);
+    }
     expect(host.inst.getStatus().client.room!.rules.find((r) => r.key === 'sheriff')?.value).toBe('on');
     click(host, '完成');
     await run(100);
@@ -134,17 +137,15 @@ describe('单页面独立游戏实例（共享 Canvas UI）', () => {
     }
     await run(500);
     const room = host.inst.getStatus().client.room!;
-    const nameOf = (id: string): string => {
-      const p = room.players.find((x) => x.playerId === id)!;
-      return `${p.seat}号 ${p.nickname}`;
-    };
+    const seatOf = (id: string): number => room.players.find((p) => p.playerId === id)!.seat;
+    const seatLabel = (id: string): RegExp => new RegExp(`^${seatOf(id)}号 `);
     const idOf = (d: (typeof devices)[0]): string => d.inst.getStatus().client.playerId!;
     if (board === 11) {
       // 守卫先于狼人行动：通过 Canvas 自守
       expect(view(host)?.phase).toBe('night-guard');
       expect(host.platform.announcements).toContain('天黑请闭眼。守卫请睁眼，请选择今晚要守护的玩家。');
       const guard = devices.find((d) => view(d)?.me?.role === 'guard')!;
-      click(guard, nameOf(idOf(guard)));
+      click(guard, seatLabel(idOf(guard)));
       await run(100);
       click(guard, /^守护$/);
       await run(300);
@@ -153,23 +154,24 @@ describe('单页面独立游戏实例（共享 Canvas UI）', () => {
     expect(view(host)?.phase).toBe('night-wolf');
     const hunters = devices.filter((d) => view(d)?.me?.role === 'hunter');
     expect(hunters).toHaveLength(board === 6 ? 0 : 1);
-    expect(devices.filter((d) => view(d)?.me?.role === 'idiot')).toHaveLength(board === 10 ? 1 : 0);
+    expect(devices.filter((d) => view(d)?.me?.role === 'idiot')).toHaveLength(board === 10 || board === 12 ? 1 : 0);
 
     // 狼人选择目标：可选任意存活玩家（含自刀）；队友的意向选择实时显示
     const wolves = devices.filter((d) => !!view(d)?.wolf);
-    expect(wolves).toHaveLength(board >= 10 ? 3 : 2);
+    expect(wolves).toHaveLength(board === 12 ? 4 : board >= 10 ? 3 : 2);
     const [wa, wb] = wolves as [(typeof devices)[0], (typeof devices)[0]];
     const victimId = board === 8 ? idOf(hunters[0]!) : view(wa)!.players.find((p) => p.playerId !== idOf(wa) && p.playerId !== idOf(wb))!.playerId;
-    const tile = (d: (typeof devices)[0], id: string) => d.inst.debug!.ui()!.pressables().find((x) => x.label.startsWith(nameOf(id)));
+    const tile = (d: (typeof devices)[0], id: string) => d.inst.debug!.ui()!.pressables().find((x) => seatLabel(id).test(x.label));
     await run(100);
     const selectable = (d: (typeof devices)[0], id: string): boolean => !!tile(d, id) && !tile(d, id)!.disabled;
     // 狼人可以刀自己或队友：都可选
     expect(selectable(wb, idOf(wb))).toBe(true);
     expect(selectable(wb, idOf(wa))).toBe(true);
     expect(selectable(wb, victimId)).toBe(true);
-    click(wa, nameOf(victimId));
+    click(wa, seatLabel(victimId));
     await run(300);
-    expect(tile(wb, victimId)?.label).toContain(`${nameOf(idOf(wa)).split(' ')[0]}想刀`);
+    expect(view(wb)?.wolf?.intents).toMatchObject({ [idOf(wa)]: victimId });
+    expect(tile(wb, victimId)?.label).toContain(`${seatOf(idOf(wa))}号想刀`);
     // 确认后显示为「已确认」
     click(wa, '确认袭击');
     await run(300);
@@ -182,7 +184,7 @@ describe('单页面独立游戏实例（共享 Canvas UI）', () => {
       const hunter = hunters[0]!;
       const king = wolves.find((d) => view(d)?.me?.role === 'wolf-king')!;
       const villager = devices.find((d) => view(d)?.me?.role === 'villager')!;
-      click(wb, nameOf(victimId));
+      click(wb, seatLabel(victimId));
       await run(200);
       click(wb, '确认袭击');
       await run(300);
@@ -193,13 +195,13 @@ describe('单页面独立游戏实例（共享 Canvas UI）', () => {
       for (const d of devices) d.inst.actions.sendGameAction({ type: 'SHERIFF_SIGNUP', join: false });
       await run(400);
       expect(view(hunter)?.pendingAction).toBe('hunter');
-      click(hunter, nameOf(idOf(king)));
+      click(hunter, seatLabel(idOf(king)));
       await run(100);
       click(hunter, /^开枪$/);
       await run(400);
       expect(view(king)?.pendingAction).toBe('wolf-king');
       expect(view(villager)?.wolfKing).toBeNull();
-      click(king, nameOf(idOf(villager)));
+      click(king, seatLabel(idOf(villager)));
       await run(100);
       click(king, /^开枪$/);
       await run(400);
@@ -210,7 +212,7 @@ describe('单页面独立游戏实例（共享 Canvas UI）', () => {
     }
 
     const rng = createSeededRng(7);
-    for (let i = 0; i < 400 && host.inst.getStatus().client.room?.status !== 'finished'; i++) {
+    for (let i = 0; i < 800 && host.inst.getStatus().client.room?.status !== 'finished'; i++) {
       for (const d of devices) {
         const v = view(d);
         if (!v) continue;
@@ -220,6 +222,13 @@ describe('单页面独立游戏实例（共享 Canvas UI）', () => {
       await run(400);
     }
     expect(host.inst.getStatus().client.room?.status).toBe('finished');
+    if (board === 12) {
+      const texts = host.inst.debug!.ui()!.texts();
+      expect(texts).toContain('夜间行动');
+      expect(texts).toContain('公开事件');
+      expect(texts.some((line) => line.startsWith('狼票'))).toBe(true);
+      expect(texts.some((line) => line.startsWith('票数'))).toBe(true);
+    }
     await run(300);
     for (const d of devices) expect(view(d)?.result).not.toBeNull();
 

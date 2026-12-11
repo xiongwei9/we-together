@@ -1,7 +1,7 @@
 export type ShootingRole = 'hunter' | 'wolf-king';
 export type Role = 'wolf' | 'villager' | 'seer' | 'witch' | 'idiot' | 'guard' | ShootingRole;
 export type Team = 'wolf' | 'good';
-export type Board = 6 | 7 | 8 | 9 | 10 | 11;
+export type Board = 6 | 7 | 8 | 9 | 10 | 11 | 12;
 
 export type Phase =
   | 'reveal'
@@ -24,7 +24,7 @@ export type Phase =
   | 'pk-vote'
   | 'finished';
 
-/** 各操作时限（规则文档 §13），单位毫秒 */
+/** 各操作时限（规则文档 §13.1），单位毫秒 */
 export interface WerewolfTimers {
   guardMs: number;
   wolfMs: number;
@@ -56,9 +56,10 @@ type GuardSaveMode = 'die' | 'live';
 /** 房主开房时可自定义的规则（开局后锁定） */
 export interface WerewolfConfig {
   board: Board;
-  /** 警长模式：首个白天竞选警长，警长归票 1.5 票并决定发言顺序 */
-  sheriff: boolean;
-  witchSelfSave: WitchSelfSave;
+  /** 指定警长模式；省略时采用当前板子的默认值 */
+  sheriff?: boolean;
+  /** 省略时采用当前板子的默认值 */
+  witchSelfSave?: WitchSelfSave;
   wolfKill: WolfKillMode;
   selfExplode: boolean;
   /** 仅对含守卫的板子生效 */
@@ -82,6 +83,8 @@ interface NightRecord {
   /** 仅含守卫的板子记录；null 为空守 */
   guard?: string | null;
   wolfTarget: string | null;
+  /** 每轮已提交狼票，空刀为 null，未提交不记录。仅 12 人局复盘公开。 */
+  wolfBallots?: Record<string, string | null>[];
   witch: { kind: 'save' | 'poison'; target: string } | null;
   seer: { target: string; team: Team } | null;
 }
@@ -114,13 +117,16 @@ interface DeathBatch {
   /** 当前可以开枪的玩家；无可开枪者时也可能进入公开技能阶段 */
   shooter: Shooter | null;
   shotStep: 'pending' | 'first' | 'follow-up' | 'done';
+  /** 本次技能等待中须表态的出局玩家（可开枪者开枪或放弃，其余人确认），全部表态后立即推进 */
+  responders: string[];
+  responded: string[];
   badgeDone: boolean;
   lastWords: string[];
 }
 
 export interface WerewolfState {
   rulesVersion: string;
-  config: WerewolfConfig;
+  config: WerewolfConfig & { sheriff: boolean; witchSelfSave: WitchSelfSave };
   /** 由 Host 私有种子派生的盐，用于假阶段的随机停留时长（不下发客户端） */
   delaySalt: number;
   round: number;
@@ -138,6 +144,7 @@ export interface WerewolfState {
   guardLast: string | null;
   guardActed: boolean;
   wolfVotes: Record<string, string | null>;
+  wolfBallots: Record<string, string | null>[];
   /** 狼人确认前的意向选择（仅存活狼人可见，不参与结算） */
   wolfIntents: Record<string, string | null>;
   /** 最高票并列时的重投选项（null 为空刀）；null 表示不在重投中 */
@@ -194,6 +201,8 @@ export type WerewolfAction =
   | { type: 'SEER_PASS' }
   /** targetId 为 null 表示放弃开枪 */
   | { type: 'HUNTER_SHOOT' | 'WOLF_KING_SHOOT'; targetId: string | null }
+  /** 技能等待中无法开枪的出局玩家确认继续 */
+  | { type: 'SKILL_CONFIRM' }
   /** targetId 为 null 表示撕毁警徽 */
   | { type: 'BADGE_PASS'; targetId: string | null }
   | { type: 'SHERIFF_SIGNUP'; join: boolean }
@@ -209,7 +218,7 @@ export type WerewolfAction =
 
 export type WerewolfEvent =
   | { type: 'phase'; phase: Phase }
-  | { type: 'night-deaths'; deaths: string[]; afterExplode?: true }
+  | { type: 'night-deaths'; deaths: string[]; afterExplode?: true; firstDayElection: boolean }
   | { type: 'sheriff'; elected: string | null }
   | { type: 'pk'; candidates: string[]; sheriff: boolean }
   | { type: 'exile'; playerId: string | null }
@@ -226,6 +235,7 @@ export type PendingAction =
   | 'witch'
   | 'seer-check'
   | ShootingRole
+  | 'skill-confirm'
   | 'badge'
   | 'sheriff-signup'
   | 'sheriff-order'
